@@ -1,0 +1,2766 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>世界の労働時間と生活の豊かさ｜インタラクティブ・データ可視化ダッシュボード</title>
+
+  <!-- 外部ライブラリ（CDN経由で読み込み） -->
+  <!-- 1. SheetJS：ブラウザ上でExcelファイル(.xlsx/.xls/.csv)を読み込む -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <!-- 2. D3.js & TopoJSON：国単位でクリック可能な世界地図を描画 -->
+  <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+  <!-- 3. Chart.js：棒グラフ・散布図・レーダーチャートを描画 -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
+  <style>
+    /* =========================================================
+       基本変数・リセット（シンプルで学術的な白・薄グレー基調）
+    ========================================================= */
+    :root {
+      --bg-page: #f4f6f9;
+      --bg-card: #ffffff;
+      --bg-subtle: #f8fafc;
+      --border-color: #e2e8f0;
+      --text-main: #1e293b;
+      --text-sub: #475569;
+      --text-muted: #64748b;
+      --primary: #2563eb;
+      --primary-dark: #1d4ed8;
+      --primary-light: #eff6ff;
+      --accent: #ea580c;
+      --accent-light: #fff7ed;
+      --success: #0f766e;
+      --danger: #dc2626;
+      --danger-bg: #fef2f2;
+      --radius: 10px;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", "Meiryo", system-ui, sans-serif;
+      background-color: var(--bg-page);
+      color: var(--text-main);
+      line-height: 1.5;
+      font-size: 14px;
+    }
+
+    /* =========================================================
+       ヘッダー・操作バー
+    ========================================================= */
+    .app-header {
+      background: var(--bg-card);
+      border-bottom: 1px solid var(--border-color);
+      padding: 14px 20px;
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+    }
+
+    .header-inner {
+      max-width: 1720px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px 20px;
+    }
+
+    .title-group h1 {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--text-main);
+      letter-spacing: -0.01em;
+    }
+
+    .title-group p {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .controls-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* ファイルアップロードボタン */
+    .file-upload-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--primary);
+      color: #ffffff;
+      font-weight: 600;
+      font-size: 0.85rem;
+      padding: 8px 14px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: background 0.15s ease;
+      border: 1px solid transparent;
+    }
+
+    .file-upload-label:hover {
+      background: var(--primary-dark);
+    }
+
+    #excelFileInput {
+      display: none;
+    }
+
+    /* 国検索ボックス */
+    .search-wrapper {
+      position: relative;
+      width: 240px;
+    }
+
+    .search-input {
+      width: 100%;
+      padding: 8px 12px;
+      border: 1px solid var(--border-color);
+      border-radius: 7px;
+      font-size: 0.85rem;
+      background: var(--bg-subtle);
+      color: var(--text-main);
+      outline: none;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .search-input:focus {
+      border-color: var(--primary);
+      background: #ffffff;
+    }
+
+    .search-dropdown {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 0;
+      right: 0;
+      background: #ffffff;
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
+      max-height: 260px;
+      overflow-y: auto;
+      z-index: 100;
+      display: none;
+    }
+
+    .search-dropdown.open {
+      display: block;
+    }
+
+    .search-item {
+      padding: 8px 12px;
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.84rem;
+      border-bottom: 1px solid #f1f5f9;
+    }
+
+    .search-item:last-child {
+      border-bottom: none;
+    }
+
+    .search-item:hover {
+      background: var(--primary-light);
+    }
+
+    .search-item .badge {
+      font-size: 0.7rem;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: #e2e8f0;
+      color: var(--text-sub);
+    }
+
+    .search-item.is-selected .badge {
+      background: var(--accent-light);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    /* 汎用ボタン */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 8px 13px;
+      border-radius: 7px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border-color);
+      background: #ffffff;
+      color: var(--text-main);
+      transition: all 0.15s ease;
+    }
+
+    .btn:hover {
+      background: var(--bg-subtle);
+      border-color: #cbd5e1;
+    }
+
+    .btn-sm {
+      padding: 5px 10px;
+      font-size: 0.78rem;
+    }
+
+    .btn-reset {
+      color: var(--primary-dark);
+      border-color: #bfdbfe;
+      background: var(--primary-light);
+    }
+
+    .btn-reset:hover {
+      background: #dbeafe;
+    }
+
+    /* =========================================================
+       メインコンテナ
+    ========================================================= */
+    .dashboard-container {
+      max-width: 1720px;
+      margin: 0 auto;
+      padding: 16px 20px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* メッセージバナー（操作案内・エラー・警告） */
+    .banner {
+      padding: 14px 18px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border-color);
+      background: var(--bg-card);
+      box-shadow: var(--shadow);
+    }
+
+    .banner-guide {
+      border-left: 4px solid var(--primary);
+      background: #ffffff;
+    }
+
+    .banner-guide h2 {
+      font-size: 0.96rem;
+      color: var(--primary-dark);
+      margin-bottom: 6px;
+    }
+
+    .banner-guide ol {
+      padding-left: 20px;
+      font-size: 0.85rem;
+      color: var(--text-sub);
+    }
+
+    .banner-guide li {
+      margin-bottom: 3px;
+    }
+
+    .banner-error {
+      border-left: 4px solid var(--danger);
+      background: var(--danger-bg);
+      color: #991b1b;
+      display: none;
+    }
+
+    .banner-error.visible {
+      display: block;
+    }
+
+    .banner-warn {
+      border-left: 4px solid #d97706;
+      background: #fffbeb;
+      color: #92400e;
+      font-size: 0.82rem;
+      display: none;
+    }
+
+    .banner-warn.visible {
+      display: block;
+    }
+
+    /* 選択状態バー & 列マッピングパネル */
+    .status-bar {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius);
+      padding: 10px 16px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .selection-area {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+    }
+
+    .selection-label {
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--text-sub);
+      white-space: nowrap;
+    }
+
+    .country-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--accent-light);
+      color: #9a3412;
+      border: 1px solid #fdba74;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+
+    .chip button {
+      border: none;
+      background: transparent;
+      color: #9a3412;
+      font-weight: 700;
+      cursor: pointer;
+      font-size: 0.9rem;
+      line-height: 1;
+    }
+
+    .chip-all {
+      background: var(--primary-light);
+      color: var(--primary-dark);
+      border-color: #bfdbfe;
+    }
+
+    .file-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+
+    /* 列の対応付けパネル（折りたたみ式） */
+    .mapping-panel {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
+      display: none;
+    }
+
+    .mapping-panel.open {
+      display: block;
+    }
+
+    .mapping-panel h3 {
+      font-size: 0.88rem;
+      margin-bottom: 10px;
+      color: var(--text-main);
+    }
+
+    .mapping-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 10px 14px;
+    }
+
+    .mapping-field label {
+      display: block;
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: var(--text-sub);
+      margin-bottom: 4px;
+    }
+
+    .mapping-field select {
+      width: 100%;
+      padding: 6px 8px;
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      font-size: 0.82rem;
+      background: var(--bg-subtle);
+      color: var(--text-main);
+    }
+
+    /* =========================================================
+       KPI 数値カード（上段）
+    ========================================================= */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+    }
+
+    .kpi-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .kpi-title {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .kpi-value {
+      font-size: 1.55rem;
+      font-weight: 700;
+      color: var(--text-main);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.25;
+    }
+
+    .kpi-unit {
+      font-size: 0.82rem;
+      font-weight: 500;
+      color: var(--text-sub);
+      margin-left: 4px;
+    }
+
+    .kpi-sub {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    /* =========================================================
+       メインステージ（中央に大きな世界地図、左右にグラフ）
+    ========================================================= */
+    .main-stage {
+      display: grid;
+      grid-template-columns: minmax(290px, 1fr) minmax(520px, 1.95fr) minmax(290px, 1fr);
+      gap: 16px;
+      align-items: stretch;
+    }
+
+    .side-column {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* カード共通スタイル */
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .card-header {
+      padding: 12px 15px 10px;
+      border-bottom: 1px solid #f1f5f9;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .card-title-block h2 {
+      font-size: 0.93rem;
+      font-weight: 700;
+      color: var(--text-main);
+    }
+
+    .card-subtitle {
+      font-size: 0.74rem;
+      color: var(--text-muted);
+      margin-top: 1px;
+    }
+
+    .card-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .card-actions select {
+      padding: 4px 8px;
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      font-size: 0.78rem;
+      background: var(--bg-subtle);
+      color: var(--text-main);
+    }
+
+    .card-body {
+      padding: 12px 14px;
+      position: relative;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* =========================================================
+       世界地図カード（中央）
+    ========================================================= */
+    .map-card {
+      min-height: 580px;
+    }
+
+    .map-stage {
+      position: relative;
+      flex: 1;
+      background: #f8fafc;
+      border-radius: 8px;
+      border: 1px solid #e2e8f0;
+      overflow: hidden;
+      min-height: 450px;
+    }
+
+    #worldMapSvg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+    }
+
+    #worldMapSvg:active {
+      cursor: grabbing;
+    }
+
+    .country-path {
+      stroke: #ffffff;
+      stroke-width: 0.6;
+      transition: opacity 0.15s ease, fill 0.2s ease;
+      cursor: pointer;
+    }
+
+    .country-path:hover {
+      stroke: #1e293b;
+      stroke-width: 1.3;
+    }
+
+    .country-path.dimmed {
+      opacity: 0.38;
+    }
+
+    .country-path.selected {
+      stroke: var(--accent);
+      stroke-width: 2.2;
+      opacity: 1 !important;
+    }
+
+    /* 地図ズームボタン */
+    .map-zoom-controls {
+      position: absolute;
+      right: 12px;
+      bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      z-index: 10;
+    }
+
+    .zoom-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 6px;
+      border: 1px solid var(--border-color);
+      background: rgba(255, 255, 255, 0.95);
+      color: var(--text-main);
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+
+    .zoom-btn:hover {
+      background: var(--primary-light);
+      color: var(--primary-dark);
+    }
+
+    /* 地図凡例 */
+    .map-legend {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 0.76rem;
+      color: var(--text-sub);
+    }
+
+    .legend-scale {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .legend-bar {
+      width: 140px;
+      height: 10px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #dbeafe, #60a5fa, #1d4ed8);
+      border: 1px solid #cbd5e1;
+    }
+
+    .legend-items {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .legend-swatch {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .swatch-box {
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      display: inline-block;
+    }
+
+    /* 地図ホバーツールチップ */
+    .map-tooltip {
+      position: absolute;
+      pointer-events: none;
+      background: rgba(15, 23, 42, 0.94);
+      color: #f8fafc;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 0.79rem;
+      line-height: 1.45;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2);
+      z-index: 30;
+      max-width: 260px;
+      display: none;
+    }
+
+    .map-tooltip .tt-title {
+      font-weight: 700;
+      font-size: 0.88rem;
+      margin-bottom: 4px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+      padding-bottom: 4px;
+    }
+
+    .map-tooltip .tt-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .map-tooltip .tt-hint {
+      margin-top: 5px;
+      font-size: 0.7rem;
+      color: #93c5fd;
+    }
+
+    /* =========================================================
+       グラフ領域
+    ========================================================= */
+    .chart-scroll-box {
+      width: 100%;
+      height: 255px;
+      overflow-y: auto;
+      overflow-x: hidden;
+      position: relative;
+    }
+
+    .chart-canvas-wrap {
+      position: relative;
+      width: 100%;
+      min-height: 245px;
+    }
+
+    .chart-fixed-wrap {
+      position: relative;
+      width: 100%;
+      height: 265px;
+    }
+
+    .empty-state {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      height: 100%;
+      min-height: 210px;
+      color: var(--text-muted);
+      font-size: 0.83rem;
+      padding: 16px;
+      background: var(--bg-subtle);
+      border-radius: 8px;
+      border: 1px dashed #cbd5e1;
+    }
+
+    .missing-note {
+      margin-top: 6px;
+      font-size: 0.73rem;
+      color: var(--text-muted);
+    }
+
+    /* =========================================================
+       下段ステージ（レーダーチャート ＋ その他指標＆データ表）
+    ========================================================= */
+    .bottom-stage {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1.25fr;
+      gap: 16px;
+      align-items: stretch;
+    }
+
+    .radar-wrap {
+      position: relative;
+      width: 100%;
+      height: 310px;
+    }
+
+    /* データテーブル */
+    .table-scroll {
+      max-height: 310px;
+      overflow: auto;
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+    }
+
+    table.data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8rem;
+      white-space: nowrap;
+    }
+
+    table.data-table thead th {
+      position: sticky;
+      top: 0;
+      background: #f1f5f9;
+      color: var(--text-main);
+      font-weight: 700;
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border-color);
+      z-index: 2;
+    }
+
+    table.data-table tbody td {
+      padding: 7px 10px;
+      border-bottom: 1px solid #f1f5f9;
+      font-variant-numeric: tabular-nums;
+    }
+
+    table.data-table tbody tr {
+      cursor: pointer;
+      transition: background 0.12s;
+    }
+
+    table.data-table tbody tr:hover {
+      background: var(--primary-light);
+    }
+
+    table.data-table tbody tr.row-selected {
+      background: var(--accent-light);
+      font-weight: 600;
+    }
+
+    .td-missing {
+      color: #94a3b8;
+      font-style: italic;
+    }
+
+    /* =========================================================
+       レスポンシブ対応（画面幅に応じて崩れないレイアウト）
+    ========================================================= */
+    @media (max-width: 1320px) {
+      .main-stage {
+        grid-template-columns: 1fr 1fr;
+      }
+      .map-card {
+        grid-column: 1 / -1;
+        order: -1;
+        min-height: 480px;
+      }
+      .bottom-stage {
+        grid-template-columns: 1fr 1fr;
+      }
+      .table-card {
+        grid-column: 1 / -1;
+      }
+    }
+
+    @media (max-width: 900px) {
+      .kpi-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .main-stage {
+        grid-template-columns: 1fr;
+      }
+      .bottom-stage {
+        grid-template-columns: 1fr;
+      }
+      .search-wrapper {
+        width: 100%;
+      }
+      .map-card {
+        min-height: 400px;
+      }
+      .map-stage {
+        min-height: 320px;
+      }
+    }
+
+    @media (max-width: 520px) {
+      .kpi-grid {
+        grid-template-columns: 1fr;
+      }
+      .app-header {
+        padding: 12px 14px;
+      }
+      .dashboard-container {
+        padding: 12px 14px 24px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- =========================================================
+       ヘッダー：タイトル・Excel読み込み・国検索・リセット
+  ========================================================= -->
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="title-group">
+        <h1>世界の労働時間と生活の豊かさ</h1>
+        <p>世界地図フィルター連動型 データ可視化ダッシュボード</p>
+      </div>
+
+      <div class="controls-group">
+        <!-- Excel読み込みボタン -->
+        <label for="excelFileInput" class="file-upload-label" title="Excel (.xlsx / .xls) または CSV ファイルを選択">
+          <span>Excelファイルを読み込む</span>
+        </label>
+        <input type="file" id="excelFileInput" accept=".xlsx,.xls,.csv" />
+
+        <!-- 国検索ボックス -->
+        <div class="search-wrapper">
+          <input
+            type="text"
+            id="countrySearchInput"
+            class="search-input"
+            placeholder="国名で検索して選択（例：日本、ドイツ）"
+            autocomplete="off"
+          />
+          <div id="searchDropdown" class="search-dropdown"></div>
+        </div>
+
+        <!-- 列マッピング設定ボタン -->
+        <button type="button" id="toggleMappingBtn" class="btn" style="display: none;">
+          列の対応付け設定
+        </button>
+
+        <!-- 選択リセット／すべての国を表示 -->
+        <button type="button" id="resetSelectionBtn" class="btn btn-reset">
+          すべての国を表示
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="dashboard-container">
+    <!-- 未読み込み時の操作ガイド -->
+    <section id="guideBanner" class="banner banner-guide">
+      <h2>はじめ方（操作方法）</h2>
+      <ol>
+        <li>右上の<strong>「Excelファイルを読み込む」</strong>ボタンから、用意したExcelファイル（<code>.xlsx</code> / <code>.xls</code> / <code>.csv</code>）を選択してください。</li>
+        <li>1行目に列名（例：<code>国名</code>、<code>年間労働時間</code>、<code>平均年収</code>、<code>幸福度</code> など）が含まれていると、自動で各グラフへ対応付けられます。</li>
+        <li>中央の<strong>世界地図上の国をクリック</strong>（または検索ボックスから選択）すると、周囲のすべてのグラフと数値カードが選択国に連動して更新されます。複数国の同時比較も可能です。</li>
+      </ol>
+    </section>
+
+    <!-- エラーメッセージ表示領域 -->
+    <section id="errorBanner" class="banner banner-error" role="alert"></section>
+
+    <!-- 注意メッセージ（未一致の国名がある場合など） -->
+    <section id="warnBanner" class="banner banner-warn"></section>
+
+    <!-- 選択中の国・読み込みファイル情報バー -->
+    <section class="status-bar">
+      <div class="selection-area">
+        <span class="selection-label">表示対象：</span>
+        <div id="selectedCountriesChips" class="country-chips">
+          <span class="chip chip-all">全世界（データ未読込）</span>
+        </div>
+      </div>
+      <div class="file-meta" id="fileMetaInfo">
+        <span>ファイル未選択</span>
+      </div>
+    </section>
+
+    <!-- 列の対応付け設定パネル（Excel読み込み後に変更可能） -->
+    <section id="mappingPanel" class="mapping-panel">
+      <h3>Excel列の対応付け設定（自動判定と異なる場合はここで変更できます）</h3>
+      <div class="mapping-grid">
+        <div class="mapping-field">
+          <label for="sheetSelect">対象シート</label>
+          <select id="sheetSelect"></select>
+        </div>
+        <div class="mapping-field">
+          <label for="colCountrySelect">国名の列</label>
+          <select id="colCountrySelect"></select>
+        </div>
+        <div class="mapping-field">
+          <label for="colHoursSelect">年間労働時間の列</label>
+          <select id="colHoursSelect"></select>
+        </div>
+        <div class="mapping-field">
+          <label for="colIncomeSelect">平均年収の列</label>
+          <select id="colIncomeSelect"></select>
+        </div>
+        <div class="mapping-field">
+          <label for="colHappinessSelect">幸福度の列</label>
+          <select id="colHappinessSelect"></select>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================
+         上段：主要指標の数値カード（KPI）
+    ========================================================= -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <span class="kpi-title" id="kpiCountTitle">表示対象の国数</span>
+        <div class="kpi-value" id="kpiCountValue">—</div>
+        <span class="kpi-sub" id="kpiCountSub">Excelデータ読み込み後に表示</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-title" id="kpiHoursTitle">年間労働時間（平均）</span>
+        <div class="kpi-value" id="kpiHoursValue">—</div>
+        <span class="kpi-sub" id="kpiHoursSub">データ未読込</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-title" id="kpiIncomeTitle">平均年収（平均）</span>
+        <div class="kpi-value" id="kpiIncomeValue">—</div>
+        <span class="kpi-sub" id="kpiIncomeSub">データ未読込</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-title" id="kpiHappinessTitle">幸福度（平均）</span>
+        <div class="kpi-value" id="kpiHappinessValue">—</div>
+        <span class="kpi-sub" id="kpiHappinessSub">データ未読込</span>
+      </div>
+    </section>
+
+    <!-- =========================================================
+         中段：左グラフ群 ｜ 中央の大きな世界地図 ｜ 右グラフ群
+    ========================================================= -->
+    <section class="main-stage">
+      <!-- 左カラム：年間労働時間・平均年収 -->
+      <div class="side-column">
+        <article class="card">
+          <div class="card-header">
+            <div class="card-title-block">
+              <h2 id="hoursChartTitle">年間労働時間</h2>
+              <p class="card-subtitle" id="hoursChartSubtitle">棒グラフ（クリックで選択した国を表示）</p>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="chart-scroll-box" id="hoursChartContainer">
+              <div class="empty-state">Excelファイルを読み込むと<br />年間労働時間の棒グラフが表示されます</div>
+            </div>
+            <div class="missing-note" id="hoursMissingNote"></div>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div class="card-title-block">
+              <h2 id="incomeChartTitle">平均年収</h2>
+              <p class="card-subtitle" id="incomeChartSubtitle">棒グラフ（クリックで選択した国を表示）</p>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="chart-scroll-box" id="incomeChartContainer">
+              <div class="empty-state">Excelファイルを読み込むと<br />平均年収の棒グラフが表示されます</div>
+            </div>
+            <div class="missing-note" id="incomeMissingNote"></div>
+          </div>
+        </article>
+      </div>
+
+      <!-- 中央カラム：大きな世界地図 -->
+      <article class="card map-card">
+        <div class="card-header">
+          <div class="card-title-block">
+            <h2>世界地図フィルター</h2>
+            <p class="card-subtitle">国をクリックして選択・複数選択（再クリックで解除）</p>
+          </div>
+          <div class="card-actions">
+            <label for="mapMetricSelect" style="font-size: 0.76rem; color: var(--text-muted);">地図の色分け：</label>
+            <select id="mapMetricSelect">
+              <option value="">データ未読込</option>
+            </select>
+            <button type="button" id="mapShowAllBtn" class="btn btn-sm btn-reset">すべての国を表示</button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="map-stage" id="mapStage">
+            <svg id="worldMapSvg" viewBox="0 0 960 500" preserveAspectRatio="xMidYMid meet"></svg>
+            <div class="map-zoom-controls">
+              <button type="button" class="zoom-btn" id="zoomInBtn" title="拡大">+</button>
+              <button type="button" class="zoom-btn" id="zoomOutBtn" title="縮小">−</button>
+              <button type="button" class="zoom-btn" id="zoomResetBtn" title="表示位置をリセット">↺</button>
+            </div>
+            <div id="mapTooltip" class="map-tooltip"></div>
+          </div>
+          <div class="map-legend">
+            <div class="legend-scale">
+              <span id="legendMin">最小</span>
+              <div class="legend-bar"></div>
+              <span id="legendMax">最大</span>
+            </div>
+            <div class="legend-items">
+              <span class="legend-swatch">
+                <span class="swatch-box" style="background: #fff7ed; border: 2px solid #ea580c;"></span>
+                選択中の国
+              </span>
+              <span class="legend-swatch">
+                <span class="swatch-box" style="background: #e2e8f0; border: 1px solid #cbd5e1;"></span>
+                データなし（欠損値）
+              </span>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- 右カラム：幸福度・散布図 -->
+      <div class="side-column">
+        <article class="card">
+          <div class="card-header">
+            <div class="card-title-block">
+              <h2 id="happinessChartTitle">幸福度</h2>
+              <p class="card-subtitle" id="happinessChartSubtitle">棒グラフ（クリックで選択した国を表示）</p>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="chart-scroll-box" id="happinessChartContainer">
+              <div class="empty-state">Excelファイルを読み込むと<br />幸福度の棒グラフが表示されます</div>
+            </div>
+            <div class="missing-note" id="happinessMissingNote"></div>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div class="card-title-block">
+              <h2 id="scatterChartTitle">労働時間と幸福度の関係</h2>
+              <p class="card-subtitle" id="scatterChartSubtitle">散布図（軸の指標は切替可能）</p>
+            </div>
+            <div class="card-actions">
+              <select id="scatterXSelect" title="横軸（X軸）"></select>
+              <select id="scatterYSelect" title="縦軸（Y軸）"></select>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="chart-fixed-wrap" id="scatterChartContainer">
+              <div class="empty-state">Excelファイルを読み込むと<br />2指標の関係を示す散布図が表示されます</div>
+            </div>
+            <div class="missing-note" id="scatterMissingNote"></div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- =========================================================
+         下段：複数指標レーダーチャート・その他指標グラフ・データ一覧表
+    ========================================================= -->
+    <section class="bottom-stage">
+      <!-- 複数指標の比較（レーダーチャート） -->
+      <article class="card">
+        <div class="card-header">
+          <div class="card-title-block">
+            <h2>複数指標のバランス比較</h2>
+            <p class="card-subtitle" id="radarSubtitle">レーダーチャート（全データ基準で0〜100正規化／ツールチップに実数値表示）</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="radar-wrap" id="radarChartContainer">
+            <div class="empty-state">数値列が3つ以上ある場合、複数指標を比較する<br />レーダーチャートが表示されます</div>
+          </div>
+        </div>
+      </article>
+
+      <!-- その他のExcel指標グラフ -->
+      <article class="card">
+        <div class="card-header">
+          <div class="card-title-block">
+            <h2 id="extraChartTitle">その他のExcel指標</h2>
+            <p class="card-subtitle" id="extraChartSubtitle">Excel内の任意の数値を表示</p>
+          </div>
+          <div class="card-actions">
+            <select id="extraMetricSelect" title="表示する列を選択"></select>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="chart-scroll-box" id="extraChartContainer" style="height: 310px;">
+            <div class="empty-state">Excelに他の数値列が含まれている場合、<br />ここで切り替えて可視化できます</div>
+          </div>
+          <div class="missing-note" id="extraMissingNote"></div>
+        </div>
+      </article>
+
+      <!-- 選択中／全データの一覧テーブル -->
+      <article class="card table-card">
+        <div class="card-header">
+          <div class="card-title-block">
+            <h2>国別データ一覧（Excelの全列）</h2>
+            <p class="card-subtitle">行をクリックしても国の選択・解除ができます</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="table-scroll" id="dataTableContainer">
+            <div class="empty-state" style="min-height: 290px;">Excelファイルを読み込むと、<br />含まれているすべての列データが表示されます</div>
+          </div>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <script>
+    /* =========================================================================
+       1. 世界地図の国マスタ（ISO 3166-1 数値コード ⇔ 日本語名・英語名・表記揺れ辞書）
+          world-atlas@2/countries-110m.json の国IDと対応付けます
+    ========================================================================= */
+    const COUNTRY_DICTIONARY = [
+      { id: "392", ja: "日本", aliases: ["日本", "日本国", "japan", "jpn", "jp"] },
+      { id: "840", ja: "アメリカ合衆国", aliases: ["アメリカ", "アメリカ合衆国", "米国", "合衆国", "united states", "united states of america", "usa", "u.s.a.", "u.s.", "us"] },
+      { id: "276", ja: "ドイツ", aliases: ["ドイツ", "独", "ドイツ連邦共和国", "germany", "deu", "de"] },
+      { id: "250", ja: "フランス", aliases: ["フランス", "仏", "フランス共和国", "france", "fra", "fr"] },
+      { id: "826", ja: "イギリス", aliases: ["イギリス", "英国", "連合王国", "グレートブリテン", "united kingdom", "uk", "u.k.", "great britain", "britain", "gbr", "gb"] },
+      { id: "380", ja: "イタリア", aliases: ["イタリア", "伊", "イタリア共和国", "italy", "ita", "it"] },
+      { id: "124", ja: "カナダ", aliases: ["カナダ", "canada", "can", "ca"] },
+      { id: "036", ja: "オーストラリア", aliases: ["オーストラリア", "豪州", "豪", "australia", "aus", "au"] },
+      { id: "554", ja: "ニュージーランド", aliases: ["ニュージーランド", "new zealand", "nzl", "nz"] },
+      { id: "410", ja: "韓国", aliases: ["韓国", "大韓民国", "南朝鮮", "south korea", "korea", "korea, rep.", "republic of korea", "korea rep", "kor", "kr"] },
+      { id: "156", ja: "中国", aliases: ["中国", "中華人民共和国", "china", "prc", "chn", "cn"] },
+      { id: "158", ja: "台湾", aliases: ["台湾", "中華民国", "taiwan", "taiwan province of china", "twn", "tw"] },
+      { id: "756", ja: "スイス", aliases: ["スイス", "スイス連邦", "switzerland", "che", "ch"] },
+      { id: "752", ja: "スウェーデン", aliases: ["スウェーデン", "sweden", "swe", "se"] },
+      { id: "578", ja: "ノルウェー", aliases: ["ノルウェー", "norway", "nor", "no"] },
+      { id: "208", ja: "デンマーク", aliases: ["デンマーク", "denmark", "dnk", "dk"] },
+      { id: "246", ja: "フィンランド", aliases: ["フィンランド", "finland", "fin", "fi"] },
+      { id: "352", ja: "アイスランド", aliases: ["アイスランド", "iceland", "isl", "is"] },
+      { id: "528", ja: "オランダ", aliases: ["オランダ", "蘭", "netherlands", "the netherlands", "holland", "nld", "nl"] },
+      { id: "056", ja: "ベルギー", aliases: ["ベルギー", "belgium", "bel", "be"] },
+      { id: "442", ja: "ルクセンブルク", aliases: ["ルクセンブルク", "luxembourg", "lux", "lu"] },
+      { id: "040", ja: "オーストリア", aliases: ["オーストリア", "austria", "aut", "at"] },
+      { id: "724", ja: "スペイン", aliases: ["スペイン", "spain", "esp", "es"] },
+      { id: "620", ja: "ポルトガル", aliases: ["ポルトガル", "portugal", "prt", "pt"] },
+      { id: "372", ja: "アイルランド", aliases: ["アイルランド", "ireland", "irl", "ie"] },
+      { id: "300", ja: "ギリシャ", aliases: ["ギリシャ", "ギリシア", "greece", "grc", "gr"] },
+      { id: "616", ja: "ポーランド", aliases: ["ポーランド", "poland", "pol", "pl"] },
+      { id: "203", ja: "チェコ", aliases: ["チェコ", "チェコ共和国", "czechia", "czech republic", "cze", "cz"] },
+      { id: "703", ja: "スロバキア", aliases: ["スロバキア", "スロヴァキア", "slovakia", "slovak republic", "svk", "sk"] },
+      { id: "348", ja: "ハンガリー", aliases: ["ハンガリー", "hungary", "hun", "hu"] },
+      { id: "705", ja: "スロベニア", aliases: ["スロベニア", "スロヴェニア", "slovenia", "svn", "si"] },
+      { id: "233", ja: "エストニア", aliases: ["エストニア", "estonia", "est", "ee"] },
+      { id: "428", ja: "ラトビア", aliases: ["ラトビア", "ラトヴィア", "latvia", "lva", "lv"] },
+      { id: "440", ja: "リトアニア", aliases: ["リトアニア", "lithuania", "ltu", "lt"] },
+      { id: "792", ja: "トルコ", aliases: ["トルコ", "テュルキエ", "turkey", "turkiye", "türkiye", "tur", "tr"] },
+      { id: "376", ja: "イスラエル", aliases: ["イスラエル", "israel", "isr", "il"] },
+      { id: "484", ja: "メキシコ", aliases: ["メキシコ", "mexico", "mex", "mx"] },
+      { id: "152", ja: "チリ", aliases: ["チリ", "chile", "chl", "cl"] },
+      { id: "170", ja: "コロンビア", aliases: ["コロンビア", "colombia", "col", "co"] },
+      { id: "188", ja: "コスタリカ", aliases: ["コスタリカ", "costa rica", "cri", "cr"] },
+      { id: "076", ja: "ブラジル", aliases: ["ブラジル", "brazil", "bra", "br"] },
+      { id: "032", ja: "アルゼンチン", aliases: ["アルゼンチン", "argentina", "arg", "ar"] },
+      { id: "604", ja: "ペルー", aliases: ["ペルー", "peru", "per", "pe"] },
+      { id: "356", ja: "インド", aliases: ["インド", "india", "ind", "in"] },
+      { id: "360", ja: "インドネシア", aliases: ["インドネシア", "indonesia", "idn", "id"] },
+      { id: "764", ja: "タイ", aliases: ["タイ", "タイ王国", "thailand", "tha", "th"] },
+      { id: "704", ja: "ベトナム", aliases: ["ベトナム", "ヴェトナム", "vietnam", "viet nam", "vnm", "vn"] },
+      { id: "608", ja: "フィリピン", aliases: ["フィリピン", "philippines", "phl", "ph"] },
+      { id: "458", ja: "マレーシア", aliases: ["マレーシア", "malaysia", "mys", "my"] },
+      { id: "702", ja: "シンガポール", aliases: ["シンガポール", "singapore", "sgp", "sg"] },
+      { id: "344", ja: "香港", aliases: ["香港", "hong kong", "hong kong sar", "hkg", "hk"] },
+      { id: "643", ja: "ロシア", aliases: ["ロシア", "ロシア連邦", "russia", "russian federation", "rus", "ru"] },
+      { id: "804", ja: "ウクライナ", aliases: ["ウクライナ", "ukraine", "ukr", "ua"] },
+      { id: "642", ja: "ルーマニア", aliases: ["ルーマニア", "romania", "rou", "ro"] },
+      { id: "100", ja: "ブルガリア", aliases: ["ブルガリア", "bulgaria", "bgr", "bg"] },
+      { id: "191", ja: "クロアチア", aliases: ["クロアチア", "croatia", "hrv", "hr"] },
+      { id: "688", ja: "セルビア", aliases: ["セルビア", "serbia", "srb", "rs"] },
+      { id: "112", ja: "ベラルーシ", aliases: ["ベラルーシ", "belarus", "blr", "by"] },
+      { id: "682", ja: "サウジアラビア", aliases: ["サウジアラビア", "saudi arabia", "sau", "sa"] },
+      { id: "784", ja: "アラブ首長国連邦", aliases: ["アラブ首長国連邦", "uae", "united arab emirates", "are", "ae"] },
+      { id: "634", ja: "カタール", aliases: ["カタール", "qatar", "qat", "qa"] },
+      { id: "414", ja: "クウェート", aliases: ["クウェート", "kuwait", "kwt", "kw"] },
+      { id: "364", ja: "イラン", aliases: ["イラン", "iran", "iran, islamic rep.", "irn", "ir"] },
+      { id: "368", ja: "イラク", aliases: ["イラク", "iraq", "irq", "iq"] },
+      { id: "400", ja: "ヨルダン", aliases: ["ヨルダン", "jordan", "jor", "jo"] },
+      { id: "818", ja: "エジプト", aliases: ["エジプト", "egypt", "egypt, arab rep.", "egy", "eg"] },
+      { id: "710", ja: "南アフリカ", aliases: ["南アフリカ", "南アフリカ共和国", "south africa", "zaf", "za"] },
+      { id: "566", ja: "ナイジェリア", aliases: ["ナイジェリア", "nigeria", "nga", "ng"] },
+      { id: "404", ja: "ケニア", aliases: ["ケニア", "kenya", "ken", "ke"] },
+      { id: "504", ja: "モロッコ", aliases: ["モロッコ", "morocco", "mar", "ma"] },
+      { id: "012", ja: "アルジェリア", aliases: ["アルジェリア", "algeria", "dza", "dz"] },
+      { id: "788", ja: "チュニジア", aliases: ["チュニジア", "tunisia", "tun", "tn"] },
+      { id: "231", ja: "エチオピア", aliases: ["エチオピア", "ethiopia", "eth", "et"] },
+      { id: "288", ja: "ガーナ", aliases: ["ガーナ", "ghana", "gha", "gh"] },
+      { id: "834", ja: "タンザニア", aliases: ["タンザニア", "tanzania", "tza", "tz"] },
+      { id: "586", ja: "パキスタン", aliases: ["パキスタン", "pakistan", "pak", "pk"] },
+      { id: "050", ja: "バングラデシュ", aliases: ["バングラデシュ", "bangladesh", "bgd", "bd"] },
+      { id: "144", ja: "スリランカ", aliases: ["スリランカ", "sri lanka", "lka", "lk"] },
+      { id: "524", ja: "ネパール", aliases: ["ネパール", "nepal", "npl", "np"] },
+      { id: "104", ja: "ミャンマー", aliases: ["ミャンマー", "ビルマ", "myanmar", "burma", "mmr", "mm"] },
+      { id: "116", ja: "カンボジア", aliases: ["カンボジア", "cambodia", "khm", "kh"] },
+      { id: "418", ja: "ラオス", aliases: ["ラオス", "laos", "lao pdr", "lao", "la"] },
+      { id: "496", ja: "モンゴル", aliases: ["モンゴル", "mongolia", "mng", "mn"] },
+      { id: "398", ja: "カザフスタン", aliases: ["カザフスタン", "kazakhstan", "kaz", "kz"] },
+      { id: "860", ja: "ウズベキスタン", aliases: ["ウズベキスタン", "uzbekistan", "uzb", "uz"] },
+      { id: "408", ja: "北朝鮮", aliases: ["北朝鮮", "朝鮮民主主義人民共和国", "north korea", "prk", "kp"] },
+      { id: "858", ja: "ウルグアイ", aliases: ["ウルグアイ", "uruguay", "ury", "uy"] },
+      { id: "600", ja: "パラグアイ", aliases: ["パラグアイ", "paraguay", "pry", "py"] },
+      { id: "068", ja: "ボリビア", aliases: ["ボリビア", "bolivia", "bol", "bo"] },
+      { id: "218", ja: "エクアドル", aliases: ["エクアドル", "ecuador", "ecu", "ec"] },
+      { id: "862", ja: "ベネズエラ", aliases: ["ベネズエラ", "venezuela", "ven", "ve"] },
+      { id: "192", ja: "キューバ", aliases: ["キューバ", "cuba", "cub", "cu"] },
+      { id: "214", ja: "ドミニカ共和国", aliases: ["ドミニカ共和国", "dominican republic", "dominican rep.", "dom", "do"] },
+      { id: "591", ja: "パナマ", aliases: ["パナマ", "panama", "pan", "pa"] },
+      { id: "320", ja: "グアテマラ", aliases: ["グアテマラ", "guatemala", "gtm", "gt"] },
+      { id: "340", ja: "ホンジュラス", aliases: ["ホンジュラス", "honduras", "hnd", "hn"] },
+      { id: "222", ja: "エルサルバドル", aliases: ["エルサルバドル", "el salvador", "slv", "sv"] },
+      { id: "558", ja: "ニカラグア", aliases: ["ニカラグア", "nicaragua", "nic", "ni"] },
+      { id: "388", ja: "ジャマイカ", aliases: ["ジャマイカ", "jamaica", "jam", "jm"] },
+      { id: "332", ja: "ハイチ", aliases: ["ハイチ", "haiti", "hti", "ht"] },
+      { id: "004", ja: "アフガニスタン", aliases: ["アフガニスタン", "afghanistan", "afg", "af"] },
+      { id: "008", ja: "アルバニア", aliases: ["アルバニア", "albania", "alb", "al"] },
+      { id: "024", ja: "アンゴラ", aliases: ["アンゴラ", "angola", "ago", "ao"] },
+      { id: "051", ja: "アルメニア", aliases: ["アルメニア", "armenia", "arm", "am"] },
+      { id: "031", ja: "アゼルバイジャン", aliases: ["アゼルバイジャン", "azerbaijan", "aze", "az"] },
+      { id: "070", ja: "ボスニア・ヘルツェゴビナ", aliases: ["ボスニア・ヘルツェゴビナ", "ボスニア", "bosnia and herzegovina", "bosnia and herz.", "bih", "ba"] },
+      { id: "072", ja: "ボツワナ", aliases: ["ボツワナ", "botswana", "bwa", "bw"] },
+      { id: "120", ja: "カメルーン", aliases: ["カメルーン", "cameroon", "cmr", "cm"] },
+      { id: "148", ja: "チャド", aliases: ["チャド", "chad", "tcd", "td"] },
+      { id: "178", ja: "コンゴ共和国", aliases: ["コンゴ共和国", "congo", "cog", "cg"] },
+      { id: "180", ja: "コンゴ民主共和国", aliases: ["コンゴ民主共和国", "democratic republic of the congo", "dem. rep. congo", "cod", "cd"] },
+      { id: "384", ja: "コートジボワール", aliases: ["コートジボワール", "cote d'ivoire", "côte d'ivoire", "ivory coast", "civ", "ci"] },
+      { id: "196", ja: "キプロス", aliases: ["キプロス", "cyprus", "cyp", "cy"] },
+      { id: "268", ja: "ジョージア", aliases: ["ジョージア", "グルジア", "georgia", "geo", "ge"] },
+      { id: "304", ja: "グリーンランド", aliases: ["グリーンランド", "greenland", "grl", "gl"] },
+      { id: "417", ja: "キルギス", aliases: ["キルギス", "kyrgyzstan", "kyrgyz republic", "kgz", "kg"] },
+      { id: "422", ja: "レバノン", aliases: ["レバノン", "lebanon", "lbn", "lb"] },
+      { id: "434", ja: "リビア", aliases: ["リビア", "libya", "lby", "ly"] },
+      { id: "450", ja: "マダガスカル", aliases: ["マダガスカル", "madagascar", "mdg", "mg"] },
+      { id: "454", ja: "マラウイ", aliases: ["マラウイ", "malawi", "mwi", "mw"] },
+      { id: "466", ja: "マリ", aliases: ["マリ", "mali", "mli", "ml"] },
+      { id: "478", ja: "モーリタニア", aliases: ["モーリタニア", "mauritania", "mrt", "mr"] },
+      { id: "498", ja: "モルドバ", aliases: ["モルドバ", "moldova", "mda", "md"] },
+      { id: "499", ja: "モンテネグロ", aliases: ["モンテネグロ", "montenegro", "mne", "me"] },
+      { id: "508", ja: "モザンビーク", aliases: ["モザンビーク", "mozambique", "moz", "mz"] },
+      { id: "516", ja: "ナミビア", aliases: ["ナミビア", "namibia", "nam", "na"] },
+      { id: "562", ja: "ニジェール", aliases: ["ニジェール", "niger", "ner", "ne"] },
+      { id: "807", ja: "北マケドニア", aliases: ["北マケドニア", "マケドニア", "north macedonia", "macedonia", "mkd", "mk"] },
+      { id: "512", ja: "オマーン", aliases: ["オマーン", "oman", "omn", "om"] },
+      { id: "598", ja: "パプアニューギニア", aliases: ["パプアニューギニア", "papua new guinea", "png", "pg"] },
+      { id: "646", ja: "ルワンダ", aliases: ["ルワンダ", "rwanda", "rwa", "rw"] },
+      { id: "686", ja: "セネガル", aliases: ["セネガル", "senegal", "sen", "sn"] },
+      { id: "706", ja: "ソマリア", aliases: ["ソマリア", "somalia", "som", "so"] },
+      { id: "728", ja: "南スーダン", aliases: ["南スーダン", "south sudan", "s. sudan", "ssd", "ss"] },
+      { id: "729", ja: "スーダン", aliases: ["スーダン", "sudan", "sdn", "sd"] },
+      { id: "760", ja: "シリア", aliases: ["シリア", "syria", "syrian arab republic", "syr", "sy"] },
+      { id: "762", ja: "タジキスタン", aliases: ["タジキスタン", "tajikistan", "tjk", "tj"] },
+      { id: "768", ja: "トーゴ", aliases: ["トーゴ", "togo", "tgo", "tg"] },
+      { id: "795", ja: "トルクメニスタン", aliases: ["トルクメニスタン", "turkmenistan", "tkm", "tm"] },
+      { id: "800", ja: "ウガンダ", aliases: ["ウガンダ", "uganda", "uga", "ug"] },
+      { id: "887", ja: "イエメン", aliases: ["イエメン", "yemen", "yem", "ye"] },
+      { id: "894", ja: "ザンビア", aliases: ["ザンビア", "zambia", "zmb", "zm"] },
+      { id: "716", ja: "ジンバブエ", aliases: ["ジンバブエ", "zimbabwe", "zwe", "zw"] },
+      { id: "096", ja: "ブルネイ", aliases: ["ブルネイ", "brunei", "brunei darussalam", "brn", "bn"] },
+      { id: "242", ja: "フィジー", aliases: ["フィジー", "fiji", "fji", "fj"] },
+      { id: "275", ja: "パレスチナ", aliases: ["パレスチナ", "palestine", "west bank and gaza", "pse", "ps"] },
+      { id: "328", ja: "ガイアナ", aliases: ["ガイアナ", "guyana", "guy", "gy"] },
+      { id: "740", ja: "スリナム", aliases: ["スリナム", "suriname", "sur", "sr"] },
+      { id: "084", ja: "ベリーズ", aliases: ["ベリーズ", "belize", "blz", "bz"] },
+      { id: "064", ja: "ブータン", aliases: ["ブータン", "bhutan", "btn", "bt"] },
+      { id: "204", ja: "ベナン", aliases: ["ベナン", "benin", "ben", "bj"] },
+      { id: "854", ja: "ブルキナファソ", aliases: ["ブルキナファソ", "burkina faso", "bfa", "bf"] },
+      { id: "108", ja: "ブルンジ", aliases: ["ブルンジ", "burundi", "bdi", "bi"] },
+      { id: "140", ja: "中央アフリカ", aliases: ["中央アフリカ", "central african republic", "central african rep.", "caf", "cf"] },
+      { id: "262", ja: "ジブチ", aliases: ["ジブチ", "djibouti", "dji", "dj"] },
+      { id: "226", ja: "赤道ギニア", aliases: ["赤道ギニア", "equatorial guinea", "eq. guinea", "gnq", "gq"] },
+      { id: "232", ja: "エリトリア", aliases: ["エリトリア", "eritrea", "eri", "er"] },
+      { id: "748", ja: "エスワティニ", aliases: ["エスワティニ", "スワジランド", "eswatini", "swaziland", "swz", "sz"] },
+      { id: "266", ja: "ガボン", aliases: ["ガボン", "gabon", "gab", "ga"] },
+      { id: "270", ja: "ガンビア", aliases: ["ガンビア", "gambia", "gmb", "gm"] },
+      { id: "324", ja: "ギニア", aliases: ["ギニア", "guinea", "gin", "gn"] },
+      { id: "624", ja: "ギニアビサウ", aliases: ["ギニアビサウ", "guinea-bissau", "gnb", "gw"] },
+      { id: "426", ja: "レソト", aliases: ["レソト", "lesotho", "lso", "ls"] },
+      { id: "430", ja: "リベリア", aliases: ["リベリア", "liberia", "lbr", "lr"] },
+      { id: "694", ja: "シエラレオネ", aliases: ["シエラレオネ", "sierra leone", "sle", "sl"] },
+      { id: "626", ja: "東ティモール", aliases: ["東ティモール", "timor-leste", "east timor", "tls", "tl"] },
+      { id: "732", ja: "西サハラ", aliases: ["西サハラ", "western sahara", "w. sahara", "esh", "eh"] },
+      { id: "044", ja: "バハマ", aliases: ["バハマ", "bahamas", "bhs", "bs"] },
+      { id: "780", ja: "トリニダード・トバゴ", aliases: ["トリニダード・トバゴ", "trinidad and tobago", "tto", "tt"] },
+      { id: "630", ja: "プエルトリコ", aliases: ["プエルトリコ", "puerto rico", "pri", "pr"] },
+      { id: "470", ja: "マルタ", aliases: ["マルタ", "malta", "mlt", "mt"] }
+    ];
+
+    // 検索用インデックスを生成
+    const idToJaMap = new Map();
+    const aliasToIdMap = new Map();
+
+    function normalizeText(str) {
+      if (str === null || str === undefined) return "";
+      return String(str)
+        .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (s) => String.fromCharCode(s.charCodeAt(0) - 0xfee0))
+        .replace(/ /g, " ")
+        .trim()
+        .toLowerCase()
+        .replace(/[.,'’\-_]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    COUNTRY_DICTIONARY.forEach((entry) => {
+      idToJaMap.set(entry.id, entry.ja);
+      aliasToIdMap.set(normalizeText(entry.ja), entry.id);
+      entry.aliases.forEach((alias) => {
+        aliasToIdMap.set(normalizeText(alias), entry.id);
+      });
+    });
+
+    /**
+     * Excelの国名文字列からISO数値コードへ対応付ける（表記揺れ対応）
+     */
+    function resolveCountryId(rawName) {
+      if (!rawName) return null;
+      const fullNorm = normalizeText(rawName);
+      if (aliasToIdMap.has(fullNorm)) return aliasToIdMap.get(fullNorm);
+
+      // 括弧書きを除去して再照合（例：「韓国 (South Korea)」→「韓国」と「South Korea」の両方で確認）
+      const withoutParen = normalizeText(String(rawName).replace(/[（(][^）)]*[）)]/g, ""));
+      if (withoutParen && aliasToIdMap.has(withoutParen)) return aliasToIdMap.get(withoutParen);
+
+      const parenMatch = String(rawName).match(/[（(]([^）)]+)[）)]/);
+      if (parenMatch) {
+        const insideParen = normalizeText(parenMatch[1]);
+        if (aliasToIdMap.has(insideParen)) return aliasToIdMap.get(insideParen);
+      }
+
+      // 末尾の「共和国」「王国」などを外して再照合
+      const trimmedSuffix = withoutParen.replace(/(共和国|王国|連邦|公国)$/, "").trim();
+      if (trimmedSuffix && aliasToIdMap.has(trimmedSuffix)) return aliasToIdMap.get(trimmedSuffix);
+
+      return null;
+    }
+
+    /* =========================================================================
+       2. アプリケーション全体の状態管理（State）
+    ========================================================================= */
+    const state = {
+      workbook: null,
+      fileName: "",
+      sheetNames: [],
+      activeSheetName: "",
+      rawRows: [],          // Excelの元行データ
+      headers: [],          // Excelに実際に存在する全列名
+      numericColumns: [],   // 数値データを含む列名一覧
+      columnMeta: {},       // 各列の { label, unit }
+      mapping: {
+        country: "",
+        hours: "",
+        income: "",
+        happiness: ""
+      },
+      mapMetric: "",        // 地図の色分け指標
+      scatterX: "",         // 散布図のX軸
+      scatterY: "",         // 散布図のY軸
+      extraMetric: "",      // その他指標グラフの列
+      recordsById: new Map(), // countryKey -> { id, jaName, rawName, values: { col: num|null }, rawValues: { col: any } }
+      unmatchedNames: [],   // 地図IDに一致しなかった国名リスト
+      selectedIds: new Set(), // 選択中の国キー集合（空なら全世界表示）
+      mapFeatures: [],      // TopoJSONから変換した国GeoJSON配列
+      mapZoom: null,
+      charts: {
+        hours: null,
+        income: null,
+        happiness: null,
+        scatter: null,
+        radar: null,
+        extra: null
+      }
+    };
+
+    // 複数国比較用カラーパレット（視認性の高い落ち着いた配色）
+    const COMPARE_COLORS = [
+      "#2563eb", "#ea580c", "#0f766e", "#7c3aed",
+      "#db2777", "#ca8a04", "#0284c7", "#16a34a"
+    ];
+
+    /* =========================================================================
+       3. ユーティリティ関数（列名・単位・数値変換）
+    ========================================================================= */
+    function parseColumnMeta(colName) {
+      const str = String(colName || "").trim();
+      const match = str.match(/^(.*?)\s*[（(\[]([^）)\]]+)[）)\]]\s*$/);
+      if (match) {
+        return { label: match[1].trim() || str, unit: match[2].trim() };
+      }
+      return { label: str, unit: "" };
+    }
+
+    /**
+     * セル値を数値に変換。欠損値・非数値は勝手に0にせず null を返す
+     */
+    function parseNumericValue(val) {
+      if (val === null || val === undefined || val === "") return null;
+      if (typeof val === "number") return Number.isFinite(val) ? val : null;
+
+      let str = String(val)
+        .replace(/[０-９．－]/g, (s) => String.fromCharCode(s.charCodeAt(0) - 0xfee0))
+        .trim();
+
+      if (!str) return null;
+      const lower = str.toLowerCase();
+      if (["-", "--", "---", "n/a", "na", "null", "none", "..", "...", "欠損", "不明", "データなし"].includes(lower)) {
+        return null;
+      }
+
+      // カンマ・通貨記号・一般的な単位表記を除去して数値化を試みる
+      const cleaned = str.replace(/[,，\s $¥￥€£%％]/g, "");
+      if (cleaned === "" || isNaN(Number(cleaned))) return null;
+      const num = Number(cleaned);
+      return Number.isFinite(num) ? num : null;
+    }
+
+    function formatNumber(num) {
+      if (num === null || num === undefined || !Number.isFinite(num)) return "欠損値";
+      const abs = Math.abs(num);
+      if (abs >= 1000) {
+        return num.toLocaleString("ja-JP", { maximumFractionDigits: 1 });
+      }
+      if (Number.isInteger(num)) {
+        return num.toLocaleString("ja-JP");
+      }
+      return num.toLocaleString("ja-JP", { maximumFractionDigits: 2 });
+    }
+
+    function formatWithUnit(num, colName) {
+      if (num === null || num === undefined || !Number.isFinite(num)) return "データなし";
+      const unit = state.columnMeta[colName]?.unit || "";
+      return unit ? `${formatNumber(num)} ${unit}` : formatNumber(num);
+    }
+
+    function showError(msg) {
+      const el = document.getElementById("errorBanner");
+      if (!msg) {
+        el.classList.remove("visible");
+        el.innerHTML = "";
+        return;
+      }
+      el.innerHTML = `<strong>読み込みエラー：</strong>${escapeHtml(msg)}`;
+      el.classList.add("visible");
+    }
+
+    function showWarn(msg) {
+      const el = document.getElementById("warnBanner");
+      if (!msg) {
+        el.classList.remove("visible");
+        el.innerHTML = "";
+        return;
+      }
+      el.innerHTML = msg;
+      el.classList.add("visible");
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    /* =========================================================================
+       4. 世界地図の初期化・描画（D3.js + TopoJSON）
+    ========================================================================= */
+    async function initWorldMap() {
+      const svg = d3.select("#worldMapSvg");
+      const width = 960;
+      const height = 500;
+
+      try {
+        const res = await fetch("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json");
+        if (!res.ok) throw new Error(`地図データの取得に失敗しました (HTTP ${res.status})`);
+        const worldTopo = await res.json();
+
+        // 南極大陸（ID: 010）を除外し、居住地域を見やすく大きく表示
+        const geo = topojson.feature(worldTopo, worldTopo.objects.countries);
+        state.mapFeatures = geo.features
+          .filter((f) => String(f.id).padStart(3, "0") !== "010")
+          .map((f) => {
+            const paddedId = f.id !== undefined ? String(f.id).padStart(3, "0") : "";
+            const engName = f.properties?.name || "";
+            const resolvedId = idToJaMap.has(paddedId)
+              ? paddedId
+              : (resolveCountryId(engName) || paddedId || `geo_${engName}`);
+
+            // 辞書に未登録の地域も英語名をフォールバックとして保持
+            if (!idToJaMap.has(resolvedId) && engName) {
+              idToJaMap.set(resolvedId, engName);
+              aliasToIdMap.set(normalizeText(engName), resolvedId);
+            }
+            return { ...f, canonicalId: resolvedId };
+          });
+
+        const projection = d3.geoNaturalEarth1().fitExtent([[12, 12], [width - 12, height - 12]], {
+          type: "FeatureCollection",
+          features: state.mapFeatures
+        });
+        const pathGenerator = d3.geoPath().projection(projection);
+
+        svg.selectAll("*").remove();
+        const mapLayer = svg.append("g").attr("class", "map-layer");
+
+        // 経緯線（薄く表示して地図の視認性を高める）
+        mapLayer.append("path")
+          .datum(d3.geoGraticule10())
+          .attr("d", pathGenerator)
+          .attr("fill", "none")
+          .attr("stroke", "#e2e8f0")
+          .attr("stroke-width", 0.5);
+
+        // 各国のポリゴンを描画
+        mapLayer.selectAll("path.country-path")
+          .data(state.mapFeatures)
+          .enter()
+          .append("path")
+          .attr("class", "country-path")
+          .attr("data-id", (d) => d.canonicalId)
+          .attr("d", pathGenerator)
+          .attr("fill", "#e2e8f0")
+          .on("click", (event, d) => {
+            event.stopPropagation();
+            toggleCountrySelection(d.canonicalId);
+          })
+          .on("mousemove", (event, d) => {
+            showMapTooltip(event, d.canonicalId, d.properties?.name || "");
+          })
+          .on("mouseleave", () => {
+            hideMapTooltip();
+          });
+
+        // ズーム＆パン操作の設定
+        const zoom = d3.zoom()
+          .scaleExtent([1, 8])
+          .on("zoom", (event) => {
+            mapLayer.attr("transform", event.transform);
+          });
+
+        svg.call(zoom);
+        state.mapZoom = zoom;
+
+        document.getElementById("zoomInBtn").addEventListener("click", () => {
+          svg.transition().duration(250).call(zoom.scaleBy, 1.45);
+        });
+        document.getElementById("zoomOutBtn").addEventListener("click", () => {
+          svg.transition().duration(250).call(zoom.scaleBy, 0.7);
+        });
+        document.getElementById("zoomResetBtn").addEventListener("click", () => {
+          svg.transition().duration(250).call(zoom.transform, d3.zoomIdentity);
+        });
+
+        updateWorldMapColors();
+      } catch (err) {
+        showError(`世界地図データの読み込みに失敗しました。インターネット接続を確認してください。（詳細: ${err.message}）`);
+      }
+    }
+
+    /**
+     * 地図の色分け・選択状態の強調を更新
+     */
+    function updateWorldMapColors() {
+      const svg = d3.select("#worldMapSvg");
+      const metric = state.mapMetric;
+      const hasSelection = state.selectedIds.size > 0;
+
+      // 現在の色分け指標の最小値・最大値を算出
+      let minVal = Infinity;
+      let maxVal = -Infinity;
+      if (metric) {
+        state.recordsById.forEach((rec) => {
+          const v = rec.values[metric];
+          if (v !== null && v !== undefined) {
+            if (v < minVal) minVal = v;
+            if (v > maxVal) maxVal = v;
+          }
+        });
+      }
+
+      const hasValidRange = Number.isFinite(minVal) && Number.isFinite(maxVal);
+      const colorScale = hasValidRange
+        ? d3.scaleSequential()
+            .domain(minVal === maxVal ? [minVal - 1, maxVal + 1] : [minVal, maxVal])
+            .interpolator(d3.interpolateRgbBasis(["#dbeafe", "#60a5fa", "#1d4ed8"]))
+        : null;
+
+      // 凡例の最小・最大ラベルを更新
+      const unit = state.columnMeta[metric]?.unit ? ` ${state.columnMeta[metric].unit}` : "";
+      document.getElementById("legendMin").textContent = hasValidRange ? `${formatNumber(minVal)}${unit}` : "最小";
+      document.getElementById("legendMax").textContent = hasValidRange ? `${formatNumber(maxVal)}${unit}` : "最大";
+
+      // 各国ポリゴンの色と選択枠線を更新
+      svg.selectAll("path.country-path")
+        .each(function (d) {
+          const el = d3.select(this);
+          const id = d.canonicalId;
+          const rec = state.recordsById.get(id);
+          const val = metric && rec ? rec.values[metric] : null;
+          const isSelected = state.selectedIds.has(id);
+
+          let fillColor = "#e2e8f0"; // データなし（欠損値）
+          if (val !== null && val !== undefined && colorScale) {
+            fillColor = colorScale(val);
+          } else if (isSelected) {
+            fillColor = "#fed7aa";
+          }
+
+          el.attr("fill", fillColor)
+            .classed("selected", isSelected)
+            .classed("dimmed", hasSelection && !isSelected);
+
+          if (isSelected) {
+            el.raise(); // 選択国の枠線が他国に隠れないよう前面へ移動
+          }
+        });
+    }
+
+    /**
+     * 地図ホバー時のツールチップ表示（日本語国名＋基本データ）
+     */
+    function showMapTooltip(event, countryId, fallbackEngName) {
+      const tooltip = document.getElementById("mapTooltip");
+      const mapStage = document.getElementById("mapStage");
+      const rec = state.recordsById.get(countryId);
+      const jaName = rec?.jaName || idToJaMap.get(countryId) || fallbackEngName || "不明な地域";
+      const isSelected = state.selectedIds.has(countryId);
+
+      let rowsHtml = "";
+      if (state.recordsById.size === 0) {
+        rowsHtml = `<div class="tt-row"><span>状態</span><span>Excel未読込</span></div>`;
+      } else if (!rec) {
+        rowsHtml = `<div class="tt-row"><span>データ</span><span>なし（欠損値）</span></div>`;
+      } else {
+        // 主要3指標＋地図色分け指標を優先表示（重複除去）
+        const priorityCols = [
+          state.mapping.hours,
+          state.mapping.income,
+          state.mapping.happiness,
+          state.mapMetric
+        ].filter((c, i, arr) => c && arr.indexOf(c) === i);
+
+        // 主要列が少ない場合は他の数値列も補足表示
+        state.numericColumns.forEach((col) => {
+          if (priorityCols.length < 5 && !priorityCols.includes(col)) {
+            priorityCols.push(col);
+          }
+        });
+
+        rowsHtml = priorityCols.map((col) => {
+          const label = state.columnMeta[col]?.label || col;
+          const valStr = formatWithUnit(rec.values[col], col);
+          return `<div class="tt-row"><span>${escapeHtml(label)}</span><strong>${escapeHtml(valStr)}</strong></div>`;
+        }).join("");
+      }
+
+      tooltip.innerHTML = `
+        <div class="tt-title">${escapeHtml(jaName)}</div>
+        ${rowsHtml}
+        <div class="tt-hint">${isSelected ? "クリックで選択解除" : "クリックで選択・比較に追加"}</div>
+      `;
+      tooltip.style.display = "block";
+
+      // ツールチップが地図領域の外にはみ出さないよう位置調整
+      const rect = mapStage.getBoundingClientRect();
+      let left = event.clientX - rect.left + 14;
+      let top = event.clientY - rect.top + 14;
+      if (left + tooltip.offsetWidth > rect.width - 8) {
+        left = event.clientX - rect.left - tooltip.offsetWidth - 14;
+      }
+      if (top + tooltip.offsetHeight > rect.height - 8) {
+        top = event.clientY - rect.top - tooltip.offsetHeight - 14;
+      }
+      tooltip.style.left = `${Math.max(8, left)}px`;
+      tooltip.style.top = `${Math.max(8, top)}px`;
+    }
+
+    function hideMapTooltip() {
+      document.getElementById("mapTooltip").style.display = "none";
+    }
+
+    /* =========================================================================
+       5. Excelファイル読み込み＆データ構造化（SheetJS）
+    ========================================================================= */
+    function handleFileUpload(file) {
+      showError("");
+      showWarn("");
+      if (!file) return;
+
+      const ext = file.name.split(".").pop().toLowerCase();
+      if (!["xlsx", "xls", "csv"].includes(ext)) {
+        showError(`非対応のファイル形式（.${ext}）です。.xlsx、.xls、または .csv ファイルを選択してください。`);
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onerror = () => {
+        showError("ファイルの読み取り中にエラーが発生しました。ファイルが開かれたままになっていないか確認してください。");
+      };
+
+      reader.onload = (e) => {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const workbook = XLSX.read(data, { type: "array" });
+
+          if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+            showError("Excelファイル内にシートが見つかりませんでした。");
+            return;
+          }
+
+          state.workbook = workbook;
+          state.fileName = file.name;
+          state.sheetNames = workbook.SheetNames;
+
+          // シート選択ドロップダウンを構築
+          const sheetSelect = document.getElementById("sheetSelect");
+          sheetSelect.innerHTML = workbook.SheetNames
+            .map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`)
+            .join("");
+
+          // 最初のデータ入りシートを自動選択
+          let initialSheet = workbook.SheetNames[0];
+          for (const sName of workbook.SheetNames) {
+            const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sName], { defval: null });
+            if (rows.length > 0) {
+              initialSheet = sName;
+              break;
+            }
+          }
+          sheetSelect.value = initialSheet;
+          loadSheetData(initialSheet);
+        } catch (err) {
+          showError(`Excelファイルの解析に失敗しました。ファイルが破損しているか、パスワード保護されている可能性があります。（詳細: ${err.message}）`);
+        }
+      };
+
+      reader.readAsArrayBuffer(file);
+    }
+
+    /**
+     * 指定したシートを読み込み、列構成を自動解析してデータを構築
+     */
+    function loadSheetData(sheetName) {
+      showError("");
+      showWarn("");
+      state.activeSheetName = sheetName;
+
+      const worksheet = state.workbook.Sheets[sheetName];
+      const rows = XLSX.utils.sheet_to_json(worksheet, { defval: null, raw: true });
+
+      if (!rows || rows.length === 0) {
+        showError(`シート「${sheetName}」にデータ行が存在しません。1行目に列名、2行目以降に各国のデータがあるか確認してください。`);
+        return;
+      }
+
+      // 実際に存在する列名をすべて収集（SheetJSが自動生成する空列 __EMPTY は除外）
+      const headerSet = new Set();
+      rows.forEach((row) => {
+        Object.keys(row).forEach((key) => {
+          if (!String(key).startsWith("__EMPTY")) {
+            headerSet.add(key);
+          }
+        });
+      });
+      const headers = Array.from(headerSet);
+
+      if (headers.length < 2) {
+        showError("有効な列が2列以上見つかりませんでした。国名の列と、少なくとも1つのデータ列が必要です。");
+        return;
+      }
+
+      state.rawRows = rows;
+      state.headers = headers;
+      state.columnMeta = {};
+      headers.forEach((h) => {
+        state.columnMeta[h] = parseColumnMeta(h);
+      });
+
+      // 数値データを含む列を自動検出
+      state.numericColumns = headers.filter((h) => {
+        let validNumCount = 0;
+        for (const row of rows) {
+          if (parseNumericValue(row[h]) !== null) validNumCount++;
+        }
+        return validNumCount > 0;
+      });
+
+      if (state.numericColumns.length === 0) {
+        showError("グラフ化できる数値列が見つかりませんでした。数値データが入力されているか確認してください。");
+        return;
+      }
+
+      // 列名の自動推定（存在する列のみ割り当て、存在しない場合は空文字）
+      state.mapping.country = detectColumn(headers, [
+        "国名", "国・地域", "国", "地域", "country", "country name", "nation", "economy", "location", "entity"
+      ]) || headers.find((h) => !state.numericColumns.includes(h)) || headers[0];
+
+      const candidateNumeric = state.numericColumns.filter((h) => h !== state.mapping.country);
+
+      state.mapping.hours = detectColumn(candidateNumeric, [
+        "年間労働時間", "労働時間", "実労働時間", "勤務時間", "working hours", "hours worked", "annual hours", "work hours", "hours"
+      ]);
+      state.mapping.income = detectColumn(candidateNumeric, [
+        "平均年収", "年収", "平均賃金", "平均所得", "所得", "賃金", "給与", "1人当たりgdp", "一人当たりgdp", "income", "salary", "wage", "earnings", "gdp per capita"
+      ]);
+      state.mapping.happiness = detectColumn(candidateNumeric, [
+        "幸福度", "幸福", "生活満足度", "満足度", "ウェルビーイング", "happiness", "life satisfaction", "ladder", "well-being", "wellbeing"
+      ]);
+
+      // 各種セレクタUIを更新
+      populateMappingControls();
+
+      // 国名と地図IDを対応付けてレコード生成
+      rebuildRecordsFromMapping();
+
+      // ガイドを非表示にし、列設定ボタンを表示
+      document.getElementById("guideBanner").style.display = "none";
+      document.getElementById("toggleMappingBtn").style.display = "inline-flex";
+    }
+
+    function detectColumn(headers, keywords) {
+      const normalizedHeaders = headers.map((h) => ({ raw: h, norm: normalizeText(h) }));
+      for (const kw of keywords) {
+        const kwNorm = normalizeText(kw);
+        const found = normalizedHeaders.find((h) => h.norm.includes(kwNorm));
+        if (found) return found.raw;
+      }
+      return "";
+    }
+
+    /**
+     * 列マッピング用プルダウンおよび各グラフの指標切替プルダウンを生成
+     */
+    function populateMappingControls() {
+      const allOpts = state.headers
+        .map((h) => `<option value="${escapeHtml(h)}">${escapeHtml(h)}</option>`)
+        .join("");
+
+      const numOptsWithEmpty = `<option value="">（該当列なし）</option>` + state.numericColumns
+        .map((h) => `<option value="${escapeHtml(h)}">${escapeHtml(h)}</option>`)
+        .join("");
+
+      const numOpts = state.numericColumns
+        .map((h) => `<option value="${escapeHtml(h)}">${escapeHtml(h)}</option>`)
+        .join("");
+
+      document.getElementById("colCountrySelect").innerHTML = allOpts;
+      document.getElementById("colCountrySelect").value = state.mapping.country;
+
+      document.getElementById("colHoursSelect").innerHTML = numOptsWithEmpty;
+      document.getElementById("colHoursSelect").value = state.mapping.hours;
+
+      document.getElementById("colIncomeSelect").innerHTML = numOptsWithEmpty;
+      document.getElementById("colIncomeSelect").value = state.mapping.income;
+
+      document.getElementById("colHappinessSelect").innerHTML = numOptsWithEmpty;
+      document.getElementById("colHappinessSelect").value = state.mapping.happiness;
+
+      // 地図色分けセレクタ
+      const mapMetricSelect = document.getElementById("mapMetricSelect");
+      mapMetricSelect.innerHTML = numOpts;
+      state.mapMetric = state.mapping.happiness || state.mapping.hours || state.mapping.income || state.numericColumns[0] || "";
+      mapMetricSelect.value = state.mapMetric;
+
+      // 散布図 X/Y 軸セレクタ
+      const scatterX = document.getElementById("scatterXSelect");
+      const scatterY = document.getElementById("scatterYSelect");
+      scatterX.innerHTML = numOpts;
+      scatterY.innerHTML = numOpts;
+      state.scatterX = state.mapping.hours || state.numericColumns[0] || "";
+      state.scatterY = state.mapping.happiness || state.numericColumns[1] || state.numericColumns[0] || "";
+      scatterX.value = state.scatterX;
+      scatterY.value = state.scatterY;
+
+      // その他指標グラフセレクタ
+      const extraSelect = document.getElementById("extraMetricSelect");
+      extraSelect.innerHTML = numOpts;
+      const otherCol = state.numericColumns.find(
+        (c) => ![state.mapping.hours, state.mapping.income, state.mapping.happiness].includes(c)
+      );
+      state.extraMetric = otherCol || state.numericColumns[0] || "";
+      extraSelect.value = state.extraMetric;
+    }
+
+    /**
+     * 現在の列対応付けに基づき、Excel行データを国キー単位のレコードに変換
+     */
+    function rebuildRecordsFromMapping() {
+      state.recordsById.clear();
+      state.unmatchedNames = [];
+      state.selectedIds.clear();
+
+      const countryCol = state.mapping.country;
+      const mapIdSet = new Set(state.mapFeatures.map((f) => f.canonicalId));
+
+      state.rawRows.forEach((row) => {
+        const rawCountry = row[countryCol];
+        if (rawCountry === null || rawCountry === undefined || String(rawCountry).trim() === "") {
+          return; // 空行をスキップ
+        }
+        const rawNameStr = String(rawCountry).trim();
+        const resolvedId = resolveCountryId(rawNameStr);
+        const key = resolvedId || `unmapped_${normalizeText(rawNameStr)}`;
+        const jaName = (resolvedId && idToJaMap.get(resolvedId)) || rawNameStr;
+
+        if (!resolvedId || !mapIdSet.has(resolvedId)) {
+          state.unmatchedNames.push(rawNameStr);
+        }
+
+        const values = {};
+        const rawValues = {};
+        state.headers.forEach((col) => {
+          rawValues[col] = row[col];
+          values[col] = parseNumericValue(row[col]);
+        });
+
+        state.recordsById.set(key, {
+          id: key,
+          jaName,
+          rawName: rawNameStr,
+          values,
+          rawValues
+        });
+      });
+
+      if (state.recordsById.size === 0) {
+        showError(`列「${countryCol}」から有効な国名データを読み込めませんでした。「列の対応付け設定」で正しい国名列を選択してください。`);
+        return;
+      }
+
+      // ファイル情報表示
+      document.getElementById("fileMetaInfo").innerHTML =
+        `<span>読込済：<strong>${escapeHtml(state.fileName)}</strong>（${state.recordsById.size}カ国・${state.headers.length}列）</span>`;
+
+      // 地図に存在しない国名・表記揺れ未対応名があった場合は分かりやすく通知
+      if (state.unmatchedNames.length > 0) {
+        const preview = state.unmatchedNames.slice(0, 8).map(escapeHtml).join("、");
+        const suffix = state.unmatchedNames.length > 8 ? ` ほか${state.unmatchedNames.length - 8}件` : "";
+        showWarn(
+          `<strong>確認：</strong>以下の項目は世界地図の形状データと自動一致しませんでした（グラフや検索ボックスでは利用可能です）：${preview}${suffix}`
+        );
+      } else {
+        showWarn("");
+      }
+
+      renderAllViews();
+    }
+
+    /* =========================================================================
+       6. 選択状態の操作（地図・検索・テーブル共通のフィルター制御）
+    ========================================================================= */
+    function toggleCountrySelection(countryId) {
+      if (!countryId) return;
+      if (state.selectedIds.has(countryId)) {
+        state.selectedIds.delete(countryId);
+      } else {
+        state.selectedIds.add(countryId);
+      }
+      renderAllViews();
+    }
+
+    function resetSelection() {
+      state.selectedIds.clear();
+      renderAllViews();
+    }
+
+    /**
+     * 現在の選択状態に応じた対象国レコード配列を取得
+     * ・未選択時：Excel内の全世界データ
+     * ・選択時：選択された国のデータのみ
+     */
+    function getFilteredRecords() {
+      if (state.selectedIds.size === 0) {
+        return Array.from(state.recordsById.values());
+      }
+      const list = [];
+      state.selectedIds.forEach((id) => {
+        if (state.recordsById.has(id)) {
+          list.push(state.recordsById.get(id));
+        } else {
+          // 地図上でデータがない国が選択された場合は欠損値レコードとして保持
+          list.push({
+            id,
+            jaName: idToJaMap.get(id) || id,
+            rawName: idToJaMap.get(id) || id,
+            values: {},
+            rawValues: {},
+            isNoData: true
+          });
+        }
+      });
+      return list;
+    }
+
+    /* =========================================================================
+       7. 全ビューの一括同期レンダリング（地図・KPI・全グラフ・テーブル）
+    ========================================================================= */
+    function renderAllViews() {
+      updateSelectionChips();
+      updateWorldMapColors();
+      updateKpiCards();
+
+      if (state.recordsById.size === 0) return;
+
+      const records = getFilteredRecords();
+
+      // 棒グラフ：年間労働時間・平均年収・幸福度
+      renderBarChart("hours", state.mapping.hours, records, "#2563eb", "年間労働時間");
+      renderBarChart("income", state.mapping.income, records, "#0f766e", "平均年収");
+      renderBarChart("happiness", state.mapping.happiness, records, "#d97706", "幸福度");
+
+      // 散布図：2指標の関係
+      renderScatterChart(records);
+
+      // レーダーチャート：複数指標の比較
+      renderRadarChart(records);
+
+      // その他指標の棒グラフ
+      renderBarChart("extra", state.extraMetric, records, "#7c3aed", "その他のExcel指標");
+
+      // 全列データテーブル
+      renderDataTable(records);
+    }
+
+    /**
+     * 画面上部の「選択中の国名」チップ表示を更新
+     */
+    function updateSelectionChips() {
+      const container = document.getElementById("selectedCountriesChips");
+      if (state.recordsById.size === 0 && state.selectedIds.size === 0) {
+        container.innerHTML = `<span class="chip chip-all">全世界（データ未読込）</span>`;
+        return;
+      }
+
+      if (state.selectedIds.size === 0) {
+        container.innerHTML = `<span class="chip chip-all">全世界（全 ${state.recordsById.size} カ国を表示中）</span>`;
+        return;
+      }
+
+      const chipsHtml = Array.from(state.selectedIds).map((id) => {
+        const name = state.recordsById.get(id)?.jaName || idToJaMap.get(id) || id;
+        const noDataSuffix = state.recordsById.has(id) ? "" : "（データなし）";
+        return `
+          <span class="chip">
+            ${escapeHtml(name)}${noDataSuffix}
+            <button type="button" data-remove-id="${escapeHtml(id)}" title="選択解除">×</button>
+          </span>
+        `;
+      }).join("");
+
+      container.innerHTML = chipsHtml;
+      container.querySelectorAll("button[data-remove-id]").forEach((btn) => {
+        btn.addEventListener("click", () => toggleCountrySelection(btn.dataset.removeId));
+      });
+    }
+
+    /**
+     * 上段のKPI数値カードを更新
+     */
+    function updateKpiCards() {
+      if (state.recordsById.size === 0) return;
+
+      const records = getFilteredRecords();
+      const isFiltered = state.selectedIds.size > 0;
+      const validRecordsCount = records.filter((r) => !r.isNoData).length;
+
+      document.getElementById("kpiCountTitle").textContent = isFiltered ? "選択中の国数" : "対象国数（全世界）";
+      document.getElementById("kpiCountValue").innerHTML = `${records.length}<span class="kpi-unit">カ国</span>`;
+      document.getElementById("kpiCountSub").textContent =
+        isFiltered ? `データあり：${validRecordsCount}カ国` : `Excel読込済み全データ`;
+
+      updateSingleKpi("Hours", state.mapping.hours, "年間労働時間", records, isFiltered);
+      updateSingleKpi("Income", state.mapping.income, "平均年収", records, isFiltered);
+      updateSingleKpi("Happiness", state.mapping.happiness, "幸福度", records, isFiltered);
+    }
+
+    function updateSingleKpi(suffix, colName, fallbackTitle, records, isFiltered) {
+      const titleEl = document.getElementById(`kpi${suffix}Title`);
+      const valEl = document.getElementById(`kpi${suffix}Value`);
+      const subEl = document.getElementById(`kpi${suffix}Sub`);
+
+      if (!colName) {
+        titleEl.textContent = fallbackTitle;
+        valEl.textContent = "—";
+        subEl.textContent = "Excelに該当列がありません";
+        return;
+      }
+
+      const meta = state.columnMeta[colName] || { label: colName, unit: "" };
+      const validVals = records
+        .map((r) => r.values[colName])
+        .filter((v) => v !== null && v !== undefined);
+
+      titleEl.textContent = records.length === 1
+        ? `${meta.label}（${records[0].jaName}）`
+        : `${meta.label}（${isFiltered ? "選択国平均" : "全体平均"}）`;
+
+      if (validVals.length === 0) {
+        valEl.textContent = "欠損値";
+        subEl.textContent = "対象国に有効な数値データがありません";
+        return;
+      }
+
+      const avg = validVals.reduce((a, b) => a + b, 0) / validVals.length;
+      const min = Math.min(...validVals);
+      const max = Math.max(...validVals);
+
+      valEl.innerHTML = `${formatNumber(avg)}${meta.unit ? `<span class="kpi-unit">${escapeHtml(meta.unit)}</span>` : ""}`;
+      subEl.textContent = validVals.length === 1
+        ? `有効データ：1カ国`
+        : `最小 ${formatNumber(min)} ／ 最大 ${formatNumber(max)}（有効 ${validVals.length}カ国）`;
+    }
+
+    /* =========================================================================
+       8. Chart.js カスタムプラグイン（棒グラフ数値表示・散布図国名ラベル）
+    ========================================================================= */
+    const barValueLabelPlugin = {
+      id: "barValueLabelPlugin",
+      afterDatasetsDraw(chart) {
+        // 項目数が多い場合は視認性のためツールチップ表示のみにし、15カ国以下では棒の横に数値を直接描画
+        const dataLen = chart.data.labels.length;
+        if (dataLen > 15) return;
+
+        const { ctx } = chart;
+        const meta = chart.getDatasetMeta(0);
+        const unit = chart.options.plugins?.barValueLabelPlugin?.unit || "";
+
+        ctx.save();
+        ctx.font = "600 11px sans-serif";
+        ctx.fillStyle = "#334155";
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "left";
+
+        meta.data.forEach((bar, i) => {
+          const val = chart.data.datasets[0].data[i];
+          if (val === null || val === undefined) return;
+          const text = unit ? `${formatNumber(val)} ${unit}` : formatNumber(val);
+          ctx.fillText(text, bar.x + 6, bar.y);
+        });
+        ctx.restore();
+      }
+    };
+
+    const scatterNameLabelPlugin = {
+      id: "scatterNameLabelPlugin",
+      afterDatasetsDraw(chart) {
+        const points = chart.data.datasets[0]?.data || [];
+        if (points.length === 0 || points.length > 18) return;
+
+        const { ctx } = chart;
+        const meta = chart.getDatasetMeta(0);
+
+        ctx.save();
+        ctx.font = "600 11px sans-serif";
+        ctx.fillStyle = "#1e293b";
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "left";
+
+        meta.data.forEach((pt, i) => {
+          const label = points[i]?.countryName;
+          if (!label) return;
+          ctx.fillText(label, pt.x + 8, pt.y - 2);
+        });
+        ctx.restore();
+      }
+    };
+
+    /* =========================================================================
+       9. 各グラフの描画処理（棒グラフ・散布図・レーダーチャート・表）
+    ========================================================================= */
+    function destroyChart(key) {
+      if (state.charts[key]) {
+        state.charts[key].destroy();
+        state.charts[key] = null;
+      }
+    }
+
+    /**
+     * 水平棒グラフ（年間労働時間・平均年収・幸福度・その他指標で共通利用）
+     */
+    function renderBarChart(chartKey, colName, records, baseColor, fallbackTitle) {
+      const container = document.getElementById(`${chartKey}ChartContainer`);
+      const titleEl = document.getElementById(`${chartKey}ChartTitle`);
+      const subtitleEl = document.getElementById(`${chartKey}ChartSubtitle`);
+      const noteEl = document.getElementById(`${chartKey}MissingNote`);
+
+      destroyChart(chartKey);
+      noteEl.textContent = "";
+
+      if (!colName) {
+        titleEl.textContent = fallbackTitle;
+        subtitleEl.textContent = "Excelに該当する列が設定されていません";
+        container.innerHTML = `<div class="empty-state">該当する列が見つかりませんでした。<br />上部の「列の対応付け設定」から変更できます。</div>`;
+        return;
+      }
+
+      const meta = state.columnMeta[colName] || { label: colName, unit: "" };
+      const unitLabel = meta.unit ? `（単位：${meta.unit}）` : "";
+      titleEl.textContent = `${meta.label}${unitLabel}`;
+      subtitleEl.textContent = state.selectedIds.size > 0
+        ? `選択中の国を比較表示（クリックで解除可）`
+        : `全世界データ（降順・スクロールで全表示）`;
+
+      // 有効値のある国と欠損値の国を分離（欠損値を0として描かない）
+      const validItems = [];
+      const missingNames = [];
+      records.forEach((r) => {
+        const v = r.values[colName];
+        if (v !== null && v !== undefined) {
+          validItems.push({ id: r.id, name: r.jaName, value: v });
+        } else {
+          missingNames.push(r.jaName);
+        }
+      });
+
+      if (missingNames.length > 0 && state.selectedIds.size > 0) {
+        noteEl.textContent = `※ 欠損値のため非表示：${missingNames.join("、")}`;
+      } else if (missingNames.length > 0) {
+        noteEl.textContent = `※ データ欠損のため ${missingNames.length} カ国を除外`;
+      }
+
+      if (validItems.length === 0) {
+        container.innerHTML = `<div class="empty-state">表示対象の国に「${escapeHtml(meta.label)}」の有効な数値データがありません。</div>`;
+        return;
+      }
+
+      // 降順に並び替え
+      validItems.sort((a, b) => b.value - a.value);
+
+      // 国の数が多い場合でもラベルが重ならないようにキャンバス高さを動的に調整
+      const dynamicHeight = Math.max(240, validItems.length * 26 + 44);
+      container.innerHTML = `<div class="chart-canvas-wrap" style="height:${dynamicHeight}px;"><canvas id="canvas_${chartKey}"></canvas></div>`;
+
+      const ctx = document.getElementById(`canvas_${chartKey}`).getContext("2d");
+      const isCompareMode = state.selectedIds.size > 0;
+      const barColors = validItems.map((_, idx) =>
+        isCompareMode ? COMPARE_COLORS[idx % COMPARE_COLORS.length] : baseColor
+      );
+
+      state.charts[chartKey] = new Chart(ctx, {
+        type: "bar",
+        data: {
+          labels: validItems.map((d) => d.name),
+          datasets: [{
+            label: meta.label,
+            data: validItems.map((d) => d.value),
+            backgroundColor: barColors,
+            borderRadius: 4,
+            maxBarThickness: 26
+          }]
+        },
+        options: {
+          indexAxis: "y",
+          responsive: true,
+          maintainAspectRatio: false,
+          layout: {
+            padding: { right: validItems.length <= 15 ? 64 : 14 }
+          },
+          onClick: (_, elements) => {
+            if (elements.length > 0) {
+              const target = validItems[elements[0].index];
+              if (target) toggleCountrySelection(target.id);
+            }
+          },
+          plugins: {
+            legend: { display: false },
+            barValueLabelPlugin: { unit: meta.unit },
+            tooltip: {
+              callbacks: {
+                label: (ctxItem) => `${meta.label}：${formatWithUnit(ctxItem.raw, colName)}`
+              }
+            }
+          },
+          scales: {
+            x: {
+              beginAtZero: true,
+              grid: { color: "#f1f5f9" },
+              ticks: { font: { size: 11 } },
+              title: {
+                display: Boolean(meta.unit),
+                text: meta.unit,
+                font: { size: 11 }
+              }
+            },
+            y: {
+              grid: { display: false },
+              ticks: {
+                autoSkip: false,
+                font: { size: 11 }
+              }
+            }
+          }
+        },
+        plugins: [barValueLabelPlugin]
+      });
+    }
+
+    /**
+     * 散布図（労働時間と幸福度の関係など、2指標の相関）
+     */
+    function renderScatterChart(records) {
+      const container = document.getElementById("scatterChartContainer");
+      const titleEl = document.getElementById("scatterChartTitle");
+      const noteEl = document.getElementById("scatterMissingNote");
+
+      destroyChart("scatter");
+      noteEl.textContent = "";
+
+      const xCol = state.scatterX;
+      const yCol = state.scatterY;
+      if (!xCol || !yCol) {
+        container.innerHTML = `<div class="empty-state">散布図を描画するには数値列が必要です。</div>`;
+        return;
+      }
+
+      const xMeta = state.columnMeta[xCol] || { label: xCol, unit: "" };
+      const yMeta = state.columnMeta[yCol] || { label: yCol, unit: "" };
+      titleEl.textContent = `${xMeta.label} × ${yMeta.label}`;
+
+      const points = [];
+      let missingCount = 0;
+      records.forEach((r, idx) => {
+        const xv = r.values[xCol];
+        const yv = r.values[yCol];
+        if (xv !== null && xv !== undefined && yv !== null && yv !== undefined) {
+          points.push({
+            x: xv,
+            y: yv,
+            countryId: r.id,
+            countryName: r.jaName,
+            color: state.selectedIds.size > 0
+              ? COMPARE_COLORS[idx % COMPARE_COLORS.length]
+              : "rgba(37, 99, 235, 0.78)"
+          });
+        } else {
+          missingCount++;
+        }
+      });
+
+      if (missingCount > 0) {
+        noteEl.textContent = `※ X・Yいずれかが欠損のため ${missingCount} カ国を除外`;
+      }
+
+      if (points.length === 0) {
+        container.innerHTML = `<div class="empty-state">選択した2指標の両方にデータを持つ国がありません。</div>`;
+        return;
+      }
+
+      container.innerHTML = `<canvas id="canvas_scatter"></canvas>`;
+      const ctx = document.getElementById("canvas_scatter").getContext("2d");
+
+      state.charts.scatter = new Chart(ctx, {
+        type: "scatter",
+        data: {
+          datasets: [{
+            label: "各国データ",
+            data: points,
+            backgroundColor: points.map((p) => p.color),
+            borderColor: "#ffffff",
+            borderWidth: 1.5,
+            pointRadius: state.selectedIds.size > 0 ? 7 : 5.5,
+            pointHoverRadius: 9
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          onClick: (_, elements) => {
+            if (elements.length > 0) {
+              const target = points[elements[0].index];
+              if (target) toggleCountrySelection(target.countryId);
+            }
+          },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                title: (items) => items[0]?.raw?.countryName || "",
+                label: (item) => [
+                  `${xMeta.label}：${formatWithUnit(item.raw.x, xCol)}`,
+                  `${yMeta.label}：${formatWithUnit(item.raw.y, yCol)}`
+                ]
+              }
+            }
+          },
+          scales: {
+            x: {
+              grid: { color: "#f1f5f9" },
+              title: {
+                display: true,
+                text: xMeta.unit ? `${xMeta.label} (${xMeta.unit})` : xMeta.label,
+                font: { size: 11, weight: "600" }
+              }
+            },
+            y: {
+              grid: { color: "#f1f5f9" },
+              title: {
+                display: true,
+                text: yMeta.unit ? `${yMeta.label} (${yMeta.unit})` : yMeta.label,
+                font: { size: 11, weight: "600" }
+              }
+            }
+          }
+        },
+        plugins: [scatterNameLabelPlugin]
+      });
+    }
+
+    /**
+     * レーダーチャート（複数指標の比較：全データ基準で0〜100へ正規化、実数値はツールチップに表示）
+     */
+    function renderRadarChart(records) {
+      const container = document.getElementById("radarChartContainer");
+      const subtitleEl = document.getElementById("radarSubtitle");
+      destroyChart("radar");
+
+      // 最大6指標を選択（主要3指標を優先）
+      const radarCols = [
+        state.mapping.hours,
+        state.mapping.income,
+        state.mapping.happiness,
+        ...state.numericColumns
+      ].filter((c, i, arr) => c && arr.indexOf(c) === i).slice(0, 6);
+
+      if (radarCols.length < 3) {
+        container.innerHTML = `<div class="empty-state">レーダーチャートには3つ以上の数値列が必要です。<br />（現在：${radarCols.length}列）</div>`;
+        return;
+      }
+
+      // 全データ基準で各列の最小・最大を計算（比較軸を常に一定に保つ）
+      const ranges = {};
+      radarCols.forEach((col) => {
+        const vals = Array.from(state.recordsById.values())
+          .map((r) => r.values[col])
+          .filter((v) => v !== null && v !== undefined);
+        ranges[col] = {
+          min: vals.length ? Math.min(...vals) : 0,
+          max: vals.length ? Math.max(...vals) : 1
+        };
+      });
+
+      const normalizeScore = (val, col) => {
+        if (val === null || val === undefined) return null;
+        const { min, max } = ranges[col];
+        if (max === min) return 50;
+        return Math.round(((val - min) / (max - min)) * 1000) / 10;
+      };
+
+      const datasets = [];
+      if (state.selectedIds.size === 0) {
+        // 未選択時は全世界の平均プロファイルを表示
+        subtitleEl.textContent = "全世界平均（国を選択すると選択国同士を重ねて比較できます）";
+        const avgRaw = radarCols.map((col) => {
+          const vals = records.map((r) => r.values[col]).filter((v) => v !== null && v !== undefined);
+          return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+        });
+        datasets.push({
+          label: "全世界平均",
+          data: avgRaw.map((v, i) => normalizeScore(v, radarCols[i])),
+          rawValues: avgRaw,
+          borderColor: "#2563eb",
+          backgroundColor: "rgba(37, 99, 235, 0.18)",
+          borderWidth: 2,
+          pointRadius: 3.5
+        });
+      } else {
+        // 選択時は選択国を重ねて比較（見やすさのため最大8カ国を表示）
+        const validSelected = records.filter((r) => !r.isNoData);
+        if (validSelected.length === 0) {
+          container.innerHTML = `<div class="empty-state">選択した国に有効なデータがありません。</div>`;
+          return;
+        }
+        const displayList = validSelected.slice(0, 8);
+        subtitleEl.textContent = validSelected.length > 8
+          ? `選択国の比較（見やすさのため先頭8カ国を表示／0〜100相対値）`
+          : `選択中 ${displayList.length} カ国のバランス比較（0〜100相対値・実数値はホバー表示）`;
+
+        displayList.forEach((rec, idx) => {
+          const color = COMPARE_COLORS[idx % COMPARE_COLORS.length];
+          const rawVals = radarCols.map((col) => rec.values[col]);
+          datasets.push({
+            label: rec.jaName,
+            data: rawVals.map((v, i) => normalizeScore(v, radarCols[i])),
+            rawValues: rawVals,
+            borderColor: color,
+            backgroundColor: `${color}26`,
+            borderWidth: 2,
+            pointRadius: 3.5
+          });
+        });
+      }
+
+      container.innerHTML = `<canvas id="canvas_radar"></canvas>`;
+      const ctx = document.getElementById("canvas_radar").getContext("2d");
+
+      state.charts.radar = new Chart(ctx, {
+        type: "radar",
+        data: {
+          labels: radarCols.map((c) => state.columnMeta[c]?.label || c),
+          datasets
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              position: "bottom",
+              labels: { boxWidth: 12, font: { size: 11 } }
+            },
+            tooltip: {
+              callbacks: {
+                label: (ctxItem) => {
+                  const col = radarCols[ctxItem.dataIndex];
+                  const raw = ctxItem.dataset.rawValues[ctxItem.dataIndex];
+                  return `${ctxItem.dataset.label}：${formatWithUnit(raw, col)}（相対スコア ${ctxItem.raw ?? "—"}）`;
+                }
+              }
+            }
+          },
+          scales: {
+            r: {
+              min: 0,
+              max: 100,
+              ticks: { stepSize: 25, font: { size: 10 }, backdropColor: "transparent" },
+              pointLabels: { font: { size: 11, weight: "600" }, color: "#334155" }
+            }
+          }
+        }
+      });
+    }
+
+    /**
+     * Excel内の全列を表示するデータテーブル
+     */
+    function renderDataTable(records) {
+      const container = document.getElementById("dataTableContainer");
+      if (records.length === 0) {
+        container.innerHTML = `<div class="empty-state">表示するデータがありません。</div>`;
+        return;
+      }
+
+      const dataCols = state.headers.filter((h) => h !== state.mapping.country);
+      const theadHtml = `
+        <thead>
+          <tr>
+            <th>国名</th>
+            ${dataCols.map((c) => `<th>${escapeHtml(c)}</th>`).join("")}
+          </tr>
+        </thead>
+      `;
+
+      const tbodyHtml = records.map((rec) => {
+        const isSelected = state.selectedIds.has(rec.id);
+        const cells = dataCols.map((col) => {
+          const numVal = rec.values[col];
+          if (numVal !== null && numVal !== undefined) {
+            return `<td>${escapeHtml(formatNumber(numVal))}</td>`;
+          }
+          const rawVal = rec.rawValues ? rec.rawValues[col] : null;
+          if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== "") {
+            return `<td>${escapeHtml(String(rawVal))}</td>`;
+          }
+          return `<td class="td-missing">欠損値</td>`;
+        }).join("");
+
+        return `
+          <tr data-country-id="${escapeHtml(rec.id)}" class="${isSelected ? "row-selected" : ""}">
+            <td>${escapeHtml(rec.jaName)}</td>
+            ${cells}
+          </tr>
+        `;
+      }).join("");
+
+      container.innerHTML = `<table class="data-table">${theadHtml}<tbody>${tbodyHtml}</tbody></table>`;
+      container.querySelectorAll("tbody tr").forEach((tr) => {
+        tr.addEventListener("click", () => toggleCountrySelection(tr.dataset.countryId));
+      });
+    }
+
+    /* =========================================================================
+       10. 国検索ボックス（日本語・英語どちらでも検索可能）
+    ========================================================================= */
+    function initSearchBox() {
+      const input = document.getElementById("countrySearchInput");
+      const dropdown = document.getElementById("searchDropdown");
+
+      function updateDropdown() {
+        const query = normalizeText(input.value);
+        // Excel読み込み後はExcel内の国を優先、未読込時は辞書全体を対象
+        const sourceList = state.recordsById.size > 0
+          ? Array.from(state.recordsById.values()).map((r) => ({ id: r.id, ja: r.jaName, raw: r.rawName }))
+          : COUNTRY_DICTIONARY.map((c) => ({ id: c.id, ja: c.ja, raw: c.aliases.join(" ") }));
+
+        const matched = sourceList.filter((item) => {
+          if (!query) return true;
+          const dictEntry = COUNTRY_DICTIONARY.find((c) => c.id === item.id);
+          const haystack = normalizeText(
+            `${item.ja} ${item.raw} ${dictEntry ? dictEntry.aliases.join(" ") : ""}`
+          );
+          return haystack.includes(query);
+        }).slice(0, 25);
+
+        if (matched.length === 0) {
+          dropdown.innerHTML = `<div class="search-item" style="color: var(--text-muted); cursor: default;">該当する国が見つかりません</div>`;
+        } else {
+          dropdown.innerHTML = matched.map((item) => {
+            const selected = state.selectedIds.has(item.id);
+            return `
+              <div class="search-item ${selected ? "is-selected" : ""}" data-id="${escapeHtml(item.id)}">
+                <span>${escapeHtml(item.ja)}</span>
+                <span class="badge">${selected ? "選択中（解除）" : "選択"}</span>
+              </div>
+            `;
+          }).join("");
+
+          dropdown.querySelectorAll(".search-item[data-id]").forEach((el) => {
+            el.addEventListener("click", () => {
+              toggleCountrySelection(el.dataset.id);
+              input.value = "";
+              dropdown.classList.remove("open");
+            });
+          });
+        }
+        dropdown.classList.add("open");
+      }
+
+      input.addEventListener("focus", updateDropdown);
+      input.addEventListener("input", updateDropdown);
+
+      document.addEventListener("click", (e) => {
+        if (!e.target.closest(".search-wrapper")) {
+          dropdown.classList.remove("open");
+        }
+      });
+    }
+
+    /* =========================================================================
+       11. イベントリスナー登録・初期化
+    ========================================================================= */
+    document.addEventListener("DOMContentLoaded", () => {
+      initWorldMap();
+      initSearchBox();
+
+      // Excelファイル選択
+      document.getElementById("excelFileInput").addEventListener("change", (e) => {
+        const file = e.target.files?.[0];
+        if (file) handleFileUpload(file);
+        e.target.value = ""; // 同一ファイルの再読み込みを許可
+      });
+
+      // リセットボタン（ヘッダー・地図内の両方）
+      document.getElementById("resetSelectionBtn").addEventListener("click", resetSelection);
+      document.getElementById("mapShowAllBtn").addEventListener("click", resetSelection);
+
+      // 列マッピングパネル開閉
+      document.getElementById("toggleMappingBtn").addEventListener("click", () => {
+        document.getElementById("mappingPanel").classList.toggle("open");
+      });
+
+      // シート切替
+      document.getElementById("sheetSelect").addEventListener("change", (e) => {
+        loadSheetData(e.target.value);
+      });
+
+      // 列マッピング変更
+      document.getElementById("colCountrySelect").addEventListener("change", (e) => {
+        state.mapping.country = e.target.value;
+        rebuildRecordsFromMapping();
+      });
+      document.getElementById("colHoursSelect").addEventListener("change", (e) => {
+        state.mapping.hours = e.target.value;
+        renderAllViews();
+      });
+      document.getElementById("colIncomeSelect").addEventListener("change", (e) => {
+        state.mapping.income = e.target.value;
+        renderAllViews();
+      });
+      document.getElementById("colHappinessSelect").addEventListener("change", (e) => {
+        state.mapping.happiness = e.target.value;
+        renderAllViews();
+      });
+
+      // 地図色分け指標の切替
+      document.getElementById("mapMetricSelect").addEventListener("change", (e) => {
+        state.mapMetric = e.target.value;
+        updateWorldMapColors();
+      });
+
+      // 散布図のX/Y軸切替
+      document.getElementById("scatterXSelect").addEventListener("change", (e) => {
+        state.scatterX = e.target.value;
+        if (state.recordsById.size > 0) renderScatterChart(getFilteredRecords());
+      });
+      document.getElementById("scatterYSelect").addEventListener("change", (e) => {
+        state.scatterY = e.target.value;
+        if (state.recordsById.size > 0) renderScatterChart(getFilteredRecords());
+      });
+
+      // その他指標グラフの切替
+      document.getElementById("extraMetricSelect").addEventListener("change", (e) => {
+        state.extraMetric = e.target.value;
+        if (state.recordsById.size > 0) {
+          renderBarChart("extra", state.extraMetric, getFilteredRecords(), "#7c3aed", "その他のExcel指標");
+        }
+      });
+    });
+  </script>
+</body>
+</html>
