@@ -230,6 +230,56 @@
       background: #dbeafe;
     }
 
+    /* 選択モード切替ボタングループ */
+    .mode-toggle-group {
+      display: inline-flex;
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--bg-subtle);
+    }
+
+    .mode-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-sub);
+      padding: 5px 10px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .mode-btn + .mode-btn {
+      border-left: 1px solid var(--border-color);
+    }
+
+    .mode-btn:hover:not(.active) {
+      background: #e2e8f0;
+      color: var(--text-main);
+    }
+
+    .mode-btn.active {
+      background: var(--primary);
+      color: #ffffff;
+    }
+
+    .btn-clear-box {
+      color: #9a3412;
+      border-color: #fdba74;
+      background: var(--accent-light);
+    }
+
+    .btn-clear-box:hover:not(:disabled) {
+      background: #ffedd5;
+    }
+
+    .btn-clear-box:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
     /* =========================================================
        メインコンテナ
     ========================================================= */
@@ -553,10 +603,32 @@
       height: 100%;
       display: block;
       cursor: grab;
+      user-select: none;
     }
 
     #worldMapSvg:active {
       cursor: grabbing;
+    }
+
+    #worldMapSvg.box-select-mode {
+      cursor: crosshair;
+    }
+
+    #worldMapSvg.box-select-mode:active {
+      cursor: crosshair;
+    }
+
+    #worldMapSvg.box-select-mode .country-path {
+      cursor: crosshair;
+    }
+
+    /* ドラッグ範囲選択用の半透明青い四角形 */
+    .selection-rect {
+      fill: rgba(37, 99, 235, 0.18);
+      stroke: #2563eb;
+      stroke-width: 1.5;
+      stroke-dasharray: 4 2;
+      pointer-events: none;
     }
 
     .country-path {
@@ -912,7 +984,7 @@
       <ol>
         <li>右上の<strong>「Excelファイルを読み込む」</strong>ボタンから、用意したExcelファイル（<code>.xlsx</code> / <code>.xls</code> / <code>.csv</code>）を選択してください。</li>
         <li>1行目に列名（例：<code>国名</code>、<code>年間労働時間</code>、<code>平均年収</code>、<code>幸福度</code> など）が含まれていると、自動で各グラフへ対応付けられます。</li>
-        <li>中央の<strong>世界地図上の国をクリック</strong>（または検索ボックスから選択）すると、周囲のすべてのグラフと数値カードが選択国に連動して更新されます。複数国の同時比較も可能です。</li>
+        <li>中央の<strong>世界地図上の国をクリック</strong>（または「範囲選択」でドラッグ囲み・検索ボックスから選択）すると、周囲のすべてのグラフと数値カードが選択国に連動して更新されます。</li>
       </ol>
     </section>
 
@@ -1030,9 +1102,21 @@
         <div class="card-header">
           <div class="card-title-block">
             <h2>世界地図フィルター</h2>
-            <p class="card-subtitle">国をクリックして選択・複数選択（再クリックで解除）</p>
+            <p class="card-subtitle" id="mapSubtitle">国をクリックして選択・複数選択（Shift+ドラッグでも範囲選択可）</p>
           </div>
           <div class="card-actions">
+            <!-- クリック選択 / 範囲選択 切り替えボタン -->
+            <div class="mode-toggle-group" role="group" aria-label="地図の選択モード">
+              <button type="button" id="modeClickBtn" class="mode-btn active" title="クリックで単体選択・解除、ドラッグで地図移動">
+                クリック選択
+              </button>
+              <button type="button" id="modeBoxBtn" class="mode-btn" title="マウスドラッグで囲んだ範囲内の国を一括追加">
+                範囲選択
+              </button>
+            </div>
+            <button type="button" id="clearBoxSelectionBtn" class="btn btn-sm btn-clear-box" title="範囲選択で追加した国（または選択状態）を解除" disabled>
+              範囲選択を解除
+            </button>
             <label for="mapMetricSelect" style="font-size: 0.76rem; color: var(--text-muted);">地図の色分け：</label>
             <select id="mapMetricSelect">
               <option value="">データ未読込</option>
@@ -1416,7 +1500,10 @@
       recordsById: new Map(), // countryKey -> { id, jaName, rawName, values: { col: num|null }, rawValues: { col: any } }
       unmatchedNames: [],   // 地図IDに一致しなかった国名リスト
       selectedIds: new Set(), // 選択中の国キー集合（空なら全世界表示）
+      boxAddedIds: new Set(), // 範囲選択によって追加された国キー集合（個別解除用）
+      selectionMode: "click", // "click"（クリック選択） | "box"（範囲選択）
       mapFeatures: [],      // TopoJSONから変換した国GeoJSON配列
+      mapProjection: null,  // D3地図投影関数
       mapZoom: null,
       charts: {
         hours: null,
@@ -1520,7 +1607,7 @@
     }
 
     /* =========================================================================
-       4. 世界地図の初期化・描画（D3.js + TopoJSON）
+       4. 世界地図の初期化・描画・範囲選択（D3.js + TopoJSON）
     ========================================================================= */
     async function initWorldMap() {
       const svg = d3.select("#worldMapSvg");
@@ -1555,7 +1642,14 @@
           type: "FeatureCollection",
           features: state.mapFeatures
         });
+        state.mapProjection = projection;
         const pathGenerator = d3.geoPath().projection(projection);
+
+        // 各国の投影済みポリゴン座標（画面上の範囲判定用）を事前計算
+        state.mapFeatures.forEach((f) => {
+          f.projectedPolygons = extractProjectedPolygons(f, projection);
+          f.projectedBounds = pathGenerator.bounds(f);
+        });
 
         svg.selectAll("*").remove();
         const mapLayer = svg.append("g").attr("class", "map-layer");
@@ -1578,25 +1672,99 @@
           .attr("d", pathGenerator)
           .attr("fill", "#e2e8f0")
           .on("click", (event, d) => {
+            // 範囲選択モード中のクリック、またはドラッグ直後のクリックは無視
+            if (state.selectionMode === "box" || event.defaultPrevented) return;
             event.stopPropagation();
             toggleCountrySelection(d.canonicalId);
           })
           .on("mousemove", (event, d) => {
+            if (isBoxDragging) return;
             showMapTooltip(event, d.canonicalId, d.properties?.name || "");
           })
           .on("mouseleave", () => {
             hideMapTooltip();
           });
 
-        // ズーム＆パン操作の設定
+        // 範囲選択用の半透明青い四角形（ズーム変換の影響を受けないSVG直下レイヤーに配置）
+        const selectionRect = svg.append("rect")
+          .attr("class", "selection-rect")
+          .style("display", "none");
+
+        // ズーム＆パン操作の設定（範囲選択モード中およびShiftドラッグ中はパンを抑制）
         const zoom = d3.zoom()
           .scaleExtent([1, 8])
+          .filter((event) => {
+            // ホイールズームは常に許可
+            if (event.type === "wheel") return true;
+            // 範囲選択モードまたはShiftキー押下中の左クリックは範囲選択を優先し、パンを無効化
+            if (state.selectionMode === "box" || event.shiftKey) {
+              return event.button === 1 || event.button === 2;
+            }
+            return !event.ctrlKey && !event.button;
+          })
           .on("zoom", (event) => {
             mapLayer.attr("transform", event.transform);
           });
 
         svg.call(zoom);
         state.mapZoom = zoom;
+
+        // ドラッグ範囲選択イベント（SVG座標系で処理）
+        let isBoxDragging = false;
+        let dragStart = null;
+
+        svg.on("mousedown.boxSelect", (event) => {
+          // 左クリック（button === 0）かつ、範囲選択モードまたはShiftキー押下時のみ開始
+          if (event.button !== 0) return;
+          if (state.selectionMode !== "box" && !event.shiftKey) return;
+
+          event.preventDefault();
+          event.stopPropagation();
+          hideMapTooltip();
+
+          isBoxDragging = true;
+          dragStart = d3.pointer(event, svg.node());
+
+          selectionRect
+            .attr("x", dragStart[0])
+            .attr("y", dragStart[1])
+            .attr("width", 0)
+            .attr("height", 0)
+            .style("display", "block");
+        });
+
+        d3.select(window)
+          .on("mousemove.boxSelect", (event) => {
+            if (!isBoxDragging || !dragStart) return;
+            const current = d3.pointer(event, svg.node());
+            const x = Math.min(dragStart[0], current[0]);
+            const y = Math.min(dragStart[1], current[1]);
+            const w = Math.abs(current[0] - dragStart[0]);
+            const h = Math.abs(current[1] - dragStart[1]);
+
+            selectionRect
+              .attr("x", x)
+              .attr("y", y)
+              .attr("width", w)
+              .attr("height", h);
+          })
+          .on("mouseup.boxSelect", (event) => {
+            if (!isBoxDragging || !dragStart) return;
+            const current = d3.pointer(event, svg.node());
+            const x0 = Math.min(dragStart[0], current[0]);
+            const y0 = Math.min(dragStart[1], current[1]);
+            const x1 = Math.max(dragStart[0], current[0]);
+            const y1 = Math.max(dragStart[1], current[1]);
+
+            isBoxDragging = false;
+            dragStart = null;
+            selectionRect.style("display", "none");
+
+            // 極小ドラッグ（誤クリック程度）は無視
+            if (x1 - x0 < 3 && y1 - y0 < 3) return;
+
+            selectCountriesInRect({ x0, y0, x1, y1 });
+          });
 
         document.getElementById("zoomInBtn").addEventListener("click", () => {
           svg.transition().duration(250).call(zoom.scaleBy, 1.45);
@@ -1611,6 +1779,161 @@
         updateWorldMapColors();
       } catch (err) {
         showError(`世界地図データの読み込みに失敗しました。インターネット接続を確認してください。（詳細: ${err.message}）`);
+      }
+    }
+
+    /**
+     * GeoJSONフィーチャから投影済みスクリーン座標のポリゴン配列を抽出
+     */
+    function extractProjectedPolygons(feature, projection) {
+      const polygons = [];
+      const geom = feature.geometry;
+      if (!geom) return polygons;
+
+      const rawPolys = geom.type === "Polygon"
+        ? [geom.coordinates]
+        : (geom.type === "MultiPolygon" ? geom.coordinates : []);
+
+      rawPolys.forEach((polyRings) => {
+        // 外周リングを投影
+        const outerRing = polyRings[0];
+        if (!outerRing) return;
+        const pts = [];
+        for (let i = 0; i < outerRing.length; i++) {
+          const projected = projection(outerRing[i]);
+          if (projected && Number.isFinite(projected[0]) && Number.isFinite(projected[1])) {
+            pts.push(projected);
+          }
+        }
+        if (pts.length >= 3) {
+          polygons.push(pts);
+        }
+      });
+      return polygons;
+    }
+
+    /**
+     * 2線分 (p1-p2) と (q1-q2) が交差するか判定
+     */
+    function segmentsIntersect(p1, p2, q1, q2) {
+      const ccw = (a, b, c) => (c[1] - a[1]) * (b[0] - a[0]) > (b[1] - a[1]) * (c[0] - a[0]);
+      return ccw(p1, q1, q2) !== ccw(p2, q1, q2) && ccw(p1, p2, q1) !== ccw(p1, p2, q2);
+    }
+
+    /**
+     * ズーム・パン変換後のSVG座標系において、国ポリゴンが指定矩形と一部でも重なるか判定
+     */
+    function isFeatureIntersectingRect(feature, rect, transform) {
+      if (!feature.projectedBounds || !feature.projectedPolygons) return false;
+
+      // 1. バウンディングボックスでの高速枝刈り（ズーム変換を適用）
+      const [[bx0, by0], [bx1, by1]] = feature.projectedBounds;
+      const [tbx0, tby0] = transform.apply([bx0, by0]);
+      const [tbx1, tby1] = transform.apply([bx1, by1]);
+
+      if (tbx1 < rect.x0 || tbx0 > rect.x1 || tby1 < rect.y0 || tby0 > rect.y1) {
+        return false;
+      }
+
+      // 矩形の4辺と4頂点
+      const rectCorners = [
+        [rect.x0, rect.y0],
+        [rect.x1, rect.y0],
+        [rect.x1, rect.y1],
+        [rect.x0, rect.y1]
+      ];
+      const rectEdges = [
+        [rectCorners[0], rectCorners[1]],
+        [rectCorners[1], rectCorners[2]],
+        [rectCorners[2], rectCorners[3]],
+        [rectCorners[3], rectCorners[0]]
+      ];
+
+      // 2. ポリゴンの頂点・辺と選択矩形との重なり判定
+      for (const poly of feature.projectedPolygons) {
+        const tPoly = poly.map((pt) => transform.apply(pt));
+
+        // 国のいずれかの頂点が矩形の内部にある場合
+        for (let i = 0; i < tPoly.length; i++) {
+          const [px, py] = tPoly[i];
+          if (px >= rect.x0 && px <= rect.x1 && py >= rect.y0 && py <= rect.y1) {
+            return true;
+          }
+        }
+
+        // 国の境界線と選択矩形の辺が交差する場合
+        for (let i = 0; i < tPoly.length; i++) {
+          const a = tPoly[i];
+          const b = tPoly[(i + 1) % tPoly.length];
+          for (let e = 0; e < rectEdges.length; e++) {
+            if (segmentsIntersect(a, b, rectEdges[e][0], rectEdges[e][1])) {
+              return true;
+            }
+          }
+        }
+
+        // 選択矩形が巨大な国の内部に完全に包含されている場合
+        if (d3.polygonContains(tPoly, rectCorners[0])) {
+          return true;
+        }
+      }
+
+      return false;
+    }
+
+    /**
+     * 指定矩形内の国を一括選択（既存選択は維持し、重複せず追加）
+     */
+    function selectCountriesInRect(rect) {
+      const svgNode = document.getElementById("worldMapSvg");
+      const transform = d3.zoomTransform(svgNode);
+      let addedCount = 0;
+
+      state.mapFeatures.forEach((feature) => {
+        if (isFeatureIntersectingRect(feature, rect, transform)) {
+          const id = feature.canonicalId;
+          if (id && !state.selectedIds.has(id)) {
+            state.selectedIds.add(id);
+            state.boxAddedIds.add(id);
+            addedCount++;
+          }
+        }
+      });
+
+      if (addedCount > 0) {
+        renderAllViews();
+      }
+    }
+
+    /**
+     * 選択モード（クリック選択 / 範囲選択）の切り替え
+     */
+    function setSelectionMode(mode) {
+      state.selectionMode = mode;
+      const isBox = mode === "box";
+
+      document.getElementById("modeClickBtn").classList.toggle("active", !isBox);
+      document.getElementById("modeBoxBtn").classList.toggle("active", isBox);
+      document.getElementById("worldMapSvg").classList.toggle("box-select-mode", isBox);
+
+      const subtitle = document.getElementById("mapSubtitle");
+      subtitle.textContent = isBox
+        ? "範囲選択モード：ドラッグで囲んだ国を一括追加（ホイールでズーム可）"
+        : "国をクリックして選択・複数選択（Shift+ドラッグでも範囲選択可）";
+    }
+
+    /**
+     * 範囲選択を解除する処理
+     */
+    function clearBoxSelection() {
+      if (state.boxAddedIds.size > 0) {
+        state.boxAddedIds.forEach((id) => {
+          state.selectedIds.delete(id);
+        });
+        state.boxAddedIds.clear();
+        renderAllViews();
+      } else if (state.selectedIds.size > 0) {
+        resetSelection();
       }
     }
 
@@ -1711,10 +2034,14 @@
         }).join("");
       }
 
+      const hintText = state.selectionMode === "box"
+        ? "ドラッグで囲んで一括選択に追加"
+        : (isSelected ? "クリックで選択解除" : "クリックで選択・比較に追加");
+
       tooltip.innerHTML = `
         <div class="tt-title">${escapeHtml(jaName)}</div>
         ${rowsHtml}
-        <div class="tt-hint">${isSelected ? "クリックで選択解除" : "クリックで選択・比較に追加"}</div>
+        <div class="tt-hint">${hintText}</div>
       `;
       tooltip.style.display = "block";
 
@@ -1946,6 +2273,7 @@
       state.recordsById.clear();
       state.unmatchedNames = [];
       state.selectedIds.clear();
+      state.boxAddedIds.clear();
 
       const countryCol = state.mapping.country;
       const mapIdSet = new Set(state.mapFeatures.map((f) => f.canonicalId));
@@ -2010,6 +2338,7 @@
       if (!countryId) return;
       if (state.selectedIds.has(countryId)) {
         state.selectedIds.delete(countryId);
+        state.boxAddedIds.delete(countryId);
       } else {
         state.selectedIds.add(countryId);
       }
@@ -2018,6 +2347,7 @@
 
     function resetSelection() {
       state.selectedIds.clear();
+      state.boxAddedIds.clear();
       renderAllViews();
     }
 
@@ -2056,6 +2386,11 @@
       updateSelectionChips();
       updateWorldMapColors();
       updateKpiCards();
+
+      const clearBoxBtn = document.getElementById("clearBoxSelectionBtn");
+      if (clearBoxBtn) {
+        clearBoxBtn.disabled = state.boxAddedIds.size === 0 && state.selectedIds.size === 0;
+      }
 
       if (state.recordsById.size === 0) return;
 
@@ -2708,6 +3043,11 @@
       // リセットボタン（ヘッダー・地図内の両方）
       document.getElementById("resetSelectionBtn").addEventListener("click", resetSelection);
       document.getElementById("mapShowAllBtn").addEventListener("click", resetSelection);
+
+      // 選択モード切替ボタン（クリック選択 / 範囲選択）＆範囲選択解除ボタン
+      document.getElementById("modeClickBtn").addEventListener("click", () => setSelectionMode("click"));
+      document.getElementById("modeBoxBtn").addEventListener("click", () => setSelectionMode("box"));
+      document.getElementById("clearBoxSelectionBtn").addEventListener("click", clearBoxSelection);
 
       // 列マッピングパネル開閉
       document.getElementById("toggleMappingBtn").addEventListener("click", () => {
